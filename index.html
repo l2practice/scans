@@ -331,6 +331,70 @@ h3 .ic,.aihead .ic{color:var(--accent)}
     <input id="camNative" type="file" accept="image/*" capture="environment" hidden>
   </div>
 
+  <details class="card" id="pdfKit" style="margin-top:14px">
+    <summary>PDF toolkit · gộp, tách, xoay, sắp xếp, đóng dấu, nén</summary>
+    <div class="grid" style="margin-top:12px">
+      <div>
+        <label class="f" for="pdfToolAction">Thao tác</label>
+        <select id="pdfToolAction">
+          <option value="merge">Gộp nhiều PDF</option>
+          <option value="split">Tách từng trang thành ZIP</option>
+          <option value="reorder">Sắp xếp lại trang</option>
+          <option value="rotate">Xoay trang</option>
+          <option value="watermark">Đóng dấu mờ</option>
+          <option value="sign">Ký bằng ảnh chữ ký</option>
+          <option value="redact">Che kín vùng nhạy cảm</option>
+          <option value="compress">Nén PDF (chuyển trang thành ảnh)</option>
+          <option value="lock">Khóa PDF bằng mật khẩu</option>
+          <option value="unlock">Mở khóa PDF (cần mật khẩu)</option>
+          <option value="images">Ảnh thành PDF</option>
+          <option value="idcard">Hai mặt thẻ trên một trang A4</option>
+          <option value="extract">OCR / trích chữ PDF</option>
+          <option value="wordpdf">Word thành PDF (in / Save as PDF)</option>
+        </select>
+      </div>
+      <div>
+        <label class="f" for="pdfToolFiles">Tệp đầu vào</label>
+        <input id="pdfToolFiles" type="file" multiple accept=".pdf,.docx,image/jpeg,image/png,image/webp">
+      </div>
+      <div class="pdfkit-opt" data-action="reorder">
+        <label class="f" for="pdfToolOrder">Thứ tự trang</label>
+        <input id="pdfToolOrder" type="text" placeholder="Ví dụ: 3,1,2-4">
+      </div>
+      <div class="pdfkit-opt" data-action="rotate">
+        <label class="f" for="pdfToolDegrees">Góc xoay</label>
+        <select id="pdfToolDegrees"><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+      </div>
+      <div class="pdfkit-opt" data-action="rotate sign">
+        <label class="f" for="pdfToolPages">Trang (để trống = tất cả)</label>
+        <input id="pdfToolPages" type="text" placeholder="Ví dụ: 1,3-5">
+      </div>
+      <div class="pdfkit-opt" data-action="redact">
+        <label class="f" for="pdfRedactPage">Trang cần che</label>
+        <input id="pdfRedactPage" type="number" min="1" value="1">
+      </div>
+      <div class="pdfkit-opt" data-action="watermark">
+        <label class="f" for="pdfToolMark">Nội dung dấu mờ</label>
+        <input id="pdfToolMark" type="text" value="BẢN SAO">
+      </div>
+      <div class="pdfkit-opt" data-action="lock unlock redact">
+        <label class="f" for="pdfToolPassword">Mật khẩu PDF</label>
+        <input id="pdfToolPassword" type="password" autocomplete="new-password" placeholder="Nhập mật khẩu">
+      </div>
+      <div class="pdfkit-opt" data-action="lock">
+        <label class="f" for="pdfToolOwnerPassword">Mật khẩu chủ sở hữu (tùy chọn)</label>
+        <input id="pdfToolOwnerPassword" type="password" autocomplete="new-password" placeholder="Để trống sẽ dùng mật khẩu PDF">
+      </div>
+    </div>
+    <div class="acts" style="margin-top:12px"><button class="primary" id="pdfToolRun">Thực hiện</button><span id="pdfToolStatus" class="msg"></span></div>
+    <div id="pdfBlurEditor" class="hidden" style="margin-top:14px">
+      <p class="aihelp">Kéo để chọn vùng cần che kín. Bản mới sẽ raster hóa mọi trang để loại chữ có thể trích xuất bên dưới vùng che.</p>
+      <div id="pdfBlurFrame" style="position:relative;max-width:900px;touch-action:none;user-select:none"><canvas id="pdfBlurCanvas" style="display:block;width:100%;height:auto"></canvas><div id="pdfBlurOverlay" style="position:absolute;inset:0;cursor:crosshair"><div id="pdfBlurSelection" style="display:none;position:absolute;border:2px solid #ef3340;background:rgba(239,51,64,.28)"></div></div></div>
+      <button id="pdfBlurApply" class="primary" style="margin-top:10px">Che vùng đã chọn và tải PDF</button>
+    </div>
+    <p class="aihelp">Tệp được xử lý trong trình duyệt. Nén, khóa/mở khóa hoặc che thông tin sẽ raster hóa trang, vì vậy chữ và liên kết không còn chọn/tìm kiếm được. Tác vụ khóa/mở khóa cần mật khẩu; che thông tin sẽ xuất bản ảnh đã làm phẳng để không còn lớp chữ ẩn. OCR/trích chữ và PDF → Word dùng luồng chuyển đổi chính ở phía trên.</p>
+  </details>
+
   <div class="card" id="aiCard" style="margin-top:14px">
     <div class="aihead"><b><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg> AI – chính xác hơn, đọc được chữ viết tay, tóm tắt trực quan</b><span class="badge" id="aiState">Đang tắt</span></div>
     <div class="grid" style="margin-top:12px">
@@ -401,6 +465,10 @@ h3 .ic,.aihead .ic{color:var(--accent)}
           <option value="vie+eng" selected>Tiếng Việt + English</option>
           <option value="vie">Tiếng Việt</option>
           <option value="eng">English</option>
+          <option value="jpn">日本語 · Japanese</option>
+          <option value="jpn+eng">日本語 + English</option>
+          <option value="chi_sim">简体中文 · Chinese (Simplified)</option>
+          <option value="chi_sim+eng">简体中文 + English</option>
         </select>
       </div>
     </div>
@@ -413,6 +481,8 @@ h3 .ic,.aihead .ic{color:var(--accent)}
       <label class="chk"><input type="checkbox" id="viSkip"><span>Tiết kiệm AI: bỏ qua trang trông đã sạch<small>Khi dùng "Tesseract đọc trước, AI chỉ sửa lỗi": trang ≥98% âm tiết hợp lệ, không bảng, ít số thì không gửi cho AI. Lưu ý: chữ mất dấu mà vẫn thành từ hợp lệ (dán→dan) không bị phát hiện.</small></span></label>
       <label class="chk"><input type="checkbox" id="tables" checked><span>Dò bảng có đường kẻ (Tesseract)<small>Tự tìm khung bảng, OCR từng ô, nhận diện ô gộp. Bảng lớn nên dùng AI.</small></span></label>
       <label class="chk"><input type="checkbox" id="pre" checked><span>Làm sạch ảnh trước khi OCR<small>Khử bóng, tăng tương phản, loại dấu đỏ (Tesseract).</small></span></label>
+      <div><label class="f" for="scanFilter">Bộ lọc ảnh</label><select id="scanFilter"><option value="magic" selected>Magic Color · tự cân bằng sáng/tương phản</option><option value="bw">Đen trắng · ngưỡng thích nghi</option><option value="gray">Thang xám</option><option value="sharpen">Tăng nét</option><option value="denoise">Khử đốm nhỏ</option></select></div>
+      <label class="chk"><input type="checkbox" id="compareOcr" checked><span>So sánh OCR ảnh gốc và ảnh làm sạch<small>Chọn bản có độ tin cậy và tiếng Việt hợp lý hơn; chính xác hơn trên ảnh khó nhưng mất thêm thời gian.</small></span></label>
       <label class="chk"><input type="checkbox" id="keepBr"><span>Giữ nguyên ngắt dòng<small>Tắt thì các dòng được gộp thành đoạn.</small></span></label>
       <label class="chk"><input type="checkbox" id="embed"><span>Chèn ảnh gốc vào cuối file Word<small>Hữu ích với sơ đồ, hình vẽ, chữ viết tay (giữ lại bản gốc để đối chiếu).</small></span></label>
       <label class="chk"><input type="checkbox" id="merge"><span>Gộp các ảnh được chọn thành 1 tài liệu<small>Mỗi ảnh là một trang (sắp theo tên file).</small></span></label>
@@ -429,6 +499,12 @@ h3 .ic,.aihead .ic{color:var(--accent)}
   </div>
 
   <div id="list"></div>
+
+  <details class="card" id="contentSearch" style="margin-top:14px">
+    <summary>Tìm trong nội dung tài liệu đã xử lý</summary>
+    <div class="row" style="margin-top:10px"><input id="contentQuery" type="search" placeholder="Tìm chữ trong PDF scan, ảnh hoặc Word…"><button id="contentSearchRun">Tìm</button></div>
+    <div id="contentResults" class="aihelp" aria-live="polite"></div>
+  </details>
 
   <footer>
     Lần OCR đầu tiên sẽ nạp mô hình (chạy offline sau đó). Kết quả OCR luôn cần đọc soát lại: sửa trực tiếp trong khung văn bản trước khi tải xuống.
@@ -449,6 +525,8 @@ h3 .ic,.aihead .ic{color:var(--accent)}
 </div>
 
 <script src="libs/pdf.min.js"></script>
+<script src="libs/pdf-lib.min.js"></script>
+<script src="libs/pdfkit.standalone.js"></script>
 <script src="libs/tess/tesseract.min.js"></script>
 <script src="libs/mammoth.browser.min.js"></script>
 <script src="libs/turndown.browser.umd.js"></script>
@@ -463,6 +541,7 @@ h3 .ic,.aihead .ic{color:var(--accent)}
 <script src="vi-freq.js?v=01931de3"></script>
 <script src="vi-syllables.js?v=709343d3"></script>
 <script src="i18n.js?v=74b6002b"></script>
-<script src="app.js?v=75134c18"></script>
+<script src="app.js?v=ec646586"></script>
+<script src="pdf-tools.js?v=6814dda2"></script>
 </body>
 </html>

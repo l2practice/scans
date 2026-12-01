@@ -91,7 +91,7 @@ function eraseInkBlobs(col, g, w, h) {
 }
 
 /* Khử bóng (ngưỡng thích nghi) + loại dấu đỏ để OCR công văn chụp bằng điện thoại tốt hơn */
-function preprocess(cv, cleanInk) {
+function preprocess(cv, cleanInk, mode = 'magic') {
   const w = cv.width, h = cv.height, ctx = cv.getContext('2d', { willReadFrequently: true });
   const img = ctx.getImageData(0, 0, w, h), d = img.data;
   const g = new Uint8ClampedArray(w * h), col = new Uint8Array(w * h); let any = 0;
@@ -101,6 +101,37 @@ function preprocess(cv, cleanInk) {
     g[i] = 0.299 * r + 0.587 * gg + 0.114 * b;
   }
   if (any) eraseInkBlobs(col, g, w, h); // chỉ xoá mảng màu LỚN và gần vuông (con dấu, chữ ký); chữ đỏ/xanh/cam bình thường (link, cảnh báo, tiêu đề) được giữ
+  if (mode === 'gray') {
+    for (let i = 0, p = 0; i < g.length; i++, p += 4) d[p] = d[p + 1] = d[p + 2] = g[i];
+    ctx.putImageData(img, 0, 0); return;
+  }
+  if (mode === 'sharpen' || mode === 'denoise') {
+    const src = g.slice();
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x, p = i * 4;
+      if (mode === 'sharpen') {
+        const v = Math.max(0, Math.min(255, src[i] * 5 - src[i - 1] - src[i + 1] - src[i - w] - src[i + w]));
+        d[p] = d[p + 1] = d[p + 2] = v;
+      } else {
+        let dark = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (src[i + dy * w + dx] < 115) dark++;
+        const v = src[i] < 115 && dark <= 2 ? 255 : src[i]; // bỏ chấm rời, giữ nét và dấu liền nhau
+        d[p] = d[p + 1] = d[p + 2] = v;
+      }
+    }
+    ctx.putImageData(img, 0, 0); return;
+  }
+  if (mode === 'bw') {
+    const hist = new Uint32Array(256); let sum = 0;
+    for (const v of g) { hist[v]++; sum += v; }
+    let bg = 0, sumBg = 0, best = -1, threshold = 128, total = g.length;
+    for (let t = 0; t < 256; t++) {
+      bg += hist[t]; if (!bg) continue; const fg = total - bg; if (!fg) break;
+      sumBg += t * hist[t]; const delta = sumBg / bg - (sum - sumBg) / fg, between = bg * fg * delta * delta;
+      if (between > best) { best = between; threshold = t; }
+    }
+    for (let i = 0, p = 0; i < g.length; i++, p += 4) { const v = g[i] < threshold ? 0 : 255; d[p] = d[p + 1] = d[p + 2] = v; }
+    ctx.putImageData(img, 0, 0); return;
+  }
   const W = w + 1, S = new Uint32Array(W * (h + 1));
   for (let y = 1; y <= h; y++) {
     let row = 0;
@@ -178,9 +209,12 @@ function layoutToMd(lines, W, o) {
   }
 
   const fmt = s => {
-    const t = esc(s.t);
-    if (o.rich) return (s.b || (o.boldCaps && isUpper(s.t) && s.t.length < 90)) ? `<b>${s.i ? '<i>' + t + '</i>' : t}</b>` : (s.i ? `<i>${t}</i>` : t);
-    return s.b ? `**${s.t}**` : s.t;
+    const runs = s.runs?.length ? s.runs : [{ t: s.t, b: s.b, i: s.i }];
+    if (o.rich) {
+      if (o.boldCaps && isUpper(s.t) && s.t.length < 90) return `<b>${esc(s.t)}</b>`;
+      return runs.map(r => { const t = esc(r.t); return r.b && r.i ? `<b><i>${t}</i></b>` : r.b ? `<b>${t}</b>` : r.i ? `<i>${t}</i>` : t; }).join('');
+    }
+    return runs.map(r => r.b && r.i ? `***${r.t}***` : r.b ? `**${r.t}**` : r.i ? `*${r.t}*` : r.t).join('');
   };
   const emitTable = t => {
     const mid = t.cols === 2 ? tblMid(t) : null;
@@ -270,7 +304,9 @@ function ocrLines(paras, clean) {
     const segs = []; let cur = null;
     for (const w of ws) {
       if (cur && w.bbox.x0 - cur.x1 > medH * 2.5) { segs.push(cur); cur = null; }
-      if (!cur) cur = { t: w.text, x0: w.bbox.x0, x1: w.bbox.x1 }; else { cur.t += ' ' + w.text; cur.x1 = w.bbox.x1; }
+      const text = w.text.trim(), font = String(w.font_name || w.fontName || ''), bold = !!(w.is_bold || w.bold || /bold|black|heavy/i.test(font)), italic = !!(w.is_italic || w.italic || /italic|oblique/i.test(font));
+      if (!cur) cur = { t: text, x0: w.bbox.x0, x1: w.bbox.x1, sz: w.bbox.y1 - w.bbox.y0, b: bold, i: italic, runs: [{ t: text, b: bold, i: italic }] };
+      else { cur.t += ' ' + text; cur.x1 = w.bbox.x1; cur.sz = Math.max(cur.sz || 0, w.bbox.y1 - w.bbox.y0); cur.runs.push({ t: ' ' + text, b: bold, i: italic }); cur.b = cur.runs.every(x => x.b); cur.i = cur.runs.every(x => x.i); }
     }
     segs.push(cur); r.segs = segs;
   });
@@ -488,16 +524,37 @@ const useAiOcr = opts => opts.engine !== 'tess' && (opts.aiMode === 'full' || op
 async function ocrCanvas(cv, opts) {
   if (useAiOcr(opts)) return aiOcr(cv, opts);
   const tables = opts.tables ? TBL.detect(cv) : []; // dò khung bảng trên ảnh gốc (trước khi nhị phân hoá)
-  if (opts.pre) preprocess(cv, opts.clean);
   const worker = await getWorker(opts.lang);
-  let work = cv;
-  if (tables.length) { // làm trắng vùng bảng để OCR phần chữ còn lại; bảng sẽ OCR theo từng ô
-    work = el('canvas'); work.width = cv.width; work.height = cv.height;
-    const g = work.getContext('2d'); g.drawImage(cv, 0, 0); g.fillStyle = '#fff';
-    tables.forEach(t => g.fillRect(t.x0 - 6, t.y0 - 6, t.x1 - t.x0 + 12, t.y1 - t.y0 + 12));
+  const cleanCv = opts.pre && opts.filter !== 'original' ? el('canvas') : null;
+  if (cleanCv) { cleanCv.width = cv.width; cleanCv.height = cv.height; cleanCv.getContext('2d', { willReadFrequently: true }).drawImage(cv, 0, 0); preprocess(cleanCv, opts.clean, opts.filter); }
+  const recognize = async source => {
+    let work = source;
+    if (tables.length) { // làm trắng vùng bảng để OCR phần chữ còn lại; bảng sẽ OCR theo từng ô
+      work = el('canvas'); work.width = source.width; work.height = source.height;
+      const g = work.getContext('2d'); g.drawImage(source, 0, 0); g.fillStyle = '#fff';
+      tables.forEach(t => g.fillRect(t.x0 - 6, t.y0 - 6, t.x1 - t.x0 + 12, t.y1 - t.y0 + 12));
+    }
+    try { return (await worker.recognize(work)).data; }
+    finally { if (work !== source) work.width = work.height = 0; }
+  };
+  const score = data => {
+    const txt = data.text || '', conf = Number(data.confidence) || 0;
+    if (!/vie/.test(opts.lang) || !viReady()) return conf;
+    const quality = VI.validRatio(txt);
+    const readable = txt.replace(/[^\p{L}\p{N}]/gu, '').length;
+    return conf * 0.78 + quality.ratio * 22 + (readable < 8 ? -12 : 0);
+  };
+  let data, usedClean = false;
+  if (cleanCv && !opts.compareOcr) { data = await recognize(cleanCv); usedClean = true; }
+  else {
+    data = await recognize(cv);
+    if (cleanCv) {
+      const cleaned = await recognize(cleanCv);
+      // Tiếng Việt hợp lệ là tín hiệu bổ trợ, không thể lấn át độ tin cậy OCR.
+      if (score(cleaned) > score(data) + 1) { data = cleaned; usedClean = true; }
+    }
   }
-  const { data } = await worker.recognize(work);
-  if (work !== cv) work.width = 0;
+  const ocrCv = usedClean ? cleanCv : cv;
   const allParas = (data.blocks || []).length ? data.blocks.flatMap(b => b.paragraphs || []) : (data.paragraphs || []);
   const junkBlock = b => { // vùng Tesseract nhận là hình/nhiễu/đường kẻ VÀ nội dung đúng là rác (độ tin cậy thấp / ít chữ cái)
     if (!/IMAGE|NOISE|LINE/i.test(b.blocktype || '')) return false;
@@ -512,7 +569,7 @@ async function ocrCanvas(cv, opts) {
     const base = ocrLines(allParas, false);
     if (cnt(lines) < cnt(base) * 0.85) lines = base;
   }
-  const lo = { rich: opts.layout, keepBr: opts.keepBr, boldCaps: true };
+  const lo = { rich: opts.layout, keepBr: opts.keepBr, boldCaps: true, body: median(lines.map(l => l.y1 - l.y0)) };
   const lay = ls => ls.length ? layoutToMd(ls, cv.width, lo) : '';
   let md;
   if (!tables.length) {
@@ -523,11 +580,12 @@ async function ocrCanvas(cv, opts) {
     for (const t of tables) {
       const cy = l => (l.y0 + l.y1) / 2, before = rest.filter(l => cy(l) < t.y0); rest = rest.filter(l => cy(l) >= t.y0);
       parts.push(lay(before));
-      parts.push(gridToMd(t, await ocrCells(cv, t, opts, done, total))); done += t.cells.length;
+      parts.push(gridToMd(t, await ocrCells(ocrCv, t, opts, done, total))); done += t.cells.length;
     }
     parts.push(lay(rest)); md = parts.filter(Boolean).join('\n\n');
   }
-  return { md, conf: data.confidence, tables: tables.length };
+  if (cleanCv) cleanCv.width = cleanCv.height = 0;
+  return { md, conf: data.confidence, tables: tables.length, variant: usedClean ? 'clean' : 'original' };
 }
 
 /* ================= PDF ================= */
@@ -625,7 +683,7 @@ function viMark(root) { // tô sáng trong Xem trước: âm tiết lạ (vàng)
 async function convertPdf(file, ctx) {
   const { opts, progress } = ctx;
   const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-  const parts = [], pagePics = {}, ocrList = [], badLayer = []; let ocrPages = 0, confSum = 0, confN = 0, lowPages = [], nTables = 0;
+  const parts = [], pagePics = {}, ocrList = [], badLayer = []; let ocrPages = 0, confSum = 0, confN = 0, lowPages = [], nTables = 0, cleanWins = 0;
   for (let n = 1; n <= pdf.numPages; n++) {
     const base = (n - 1) / pdf.numPages, span = 1 / pdf.numPages;
     progress(base, `Trang ${n}/${pdf.numPages}`);
@@ -653,6 +711,7 @@ async function convertPdf(file, ctx) {
       const r = await ocrCanvas(cv, opts);
       ocr.onProgress = null; cv.width = cv.height = 0;
       md = r.md; ocrPages++; ocrList.push(n); nTables += r.tables || 0;
+      if (r.variant === 'clean') cleanWins++;
       if (r.conf != null) { confSum += r.conf; confN++; if (r.conf < 70) lowPages.push(n); }
     }
     page.cleanup();
@@ -664,6 +723,7 @@ async function convertPdf(file, ctx) {
   const text = parts.join('\n\n');
   const body = text.replace(/<!--.*?-->/g, '').trim();
   if (nTables) info += ` · ${nTables} bảng`;
+  if (opts.pre && opts.compareOcr && ocrPages) info += ` · ảnh làm sạch được chọn ở ${cleanWins}/${ocrPages} trang`;
   if (badLayer.length) info += ` · trang ${badLayer.join(', ')} lỗi mã hoá chữ → đã OCR lại`;
   return { pagePics, ocrPages: ocrList, md: text, info, warn: body ? warn : 'Không trích được chữ nào. Thử chế độ "Luôn OCR mọi trang".' };
 }
@@ -693,7 +753,7 @@ async function convertImage(file, ctx) {
   const ai = r.conf == null;
   return {
     md: r.md,
-    info: ai ? `Ảnh · OCR bằng AI (${opts.engine === 'gemini' ? 'Gemini' : 'Claude'})` : `Ảnh OCR · độ tin cậy ~${Math.round(r.conf)}%` + (r.tables ? ` · ${r.tables} bảng` : ''),
+    info: ai ? `Ảnh · OCR bằng AI (${opts.engine === 'gemini' ? 'Gemini' : 'Claude'})` : `Ảnh OCR · độ tin cậy ~${Math.round(r.conf)}%` + (r.tables ? ` · ${r.tables} bảng` : '') + (opts.pre && opts.compareOcr ? (r.variant === 'clean' ? ' · chọn ảnh làm sạch' : ' · chọn ảnh gốc') : ''),
     warn: !r.md.trim() ? 'Không nhận dạng được chữ.' : (!ai && opts.kind === 'free' ? 'Ghi chú/sơ đồ viết tay: Tesseract không đọc được chữ viết tay – hãy chọn công cụ AI trong Tuỳ chọn.' : (!ai && r.conf < 70 ? 'OCR kém tin cậy – hãy soát lại kỹ (hoặc dùng chế độ AI).' : '')),
     pics: pic ? [pic] : null, isOcr: true,
   };
@@ -1222,7 +1282,7 @@ function toPlainMd(md) { // Markdown thuần: bỏ thẻ HTML bố cục, bảng
 /* ================= UI ================= */
 const items = []; let running = false, uid = 0;
 const getOpts = () => ({
-  ocrMode: $('#ocrMode').value, lang: $('#lang').value, pre: $('#pre').checked, keepBr: $('#keepBr').checked,
+  ocrMode: $('#ocrMode').value, lang: $('#lang').value, pre: $('#pre').checked, filter: $('#scanFilter').value, compareOcr: $('#compareOcr').checked, keepBr: $('#keepBr').checked,
   tables: $('#tables').checked, aiMode: $('#aiMode').value, clean: $('#clean').checked, kind: $('#docKind').value, embed: $('#embed').checked, engine: $('#engine').value, layout: $('#layout').checked, aiKey: $('#aiKey').value.trim(), aiModel: $('#aiModel').value.trim(),
 });
 const curFmt = () => $('#fmt').value;
@@ -1787,3 +1847,29 @@ function renderFixLog(it) {
     el('div', { class: 'acts' }, el('button', { onclick: () => { it.md = it.mdBeforeAI; it.fixLog = []; it.mdBeforeAI = null; refreshTa(it); refreshPreview(it); showNd(it); renderFixLog(it); } }, ...ib('undo', 'Hoàn tác tất cả sửa của AI'))));
   it.fixLog.forEach(c => box.append(el('div', { class: 'rv' }, el('div', {}, `Tr.${c.page} · `, c.src === 'vi' ? '📖 ' : '', el('code', {}, c.where), ' → ', el('code', {}, c.fix)))));
 }
+
+$('#contentSearchRun').onclick = () => {
+  const q = $('#contentQuery').value.trim(), box = $('#contentResults'); box.replaceChildren();
+  if (q.length < 2) { box.textContent = 'Nhập ít nhất 2 ký tự để tìm.'; return; }
+  const found = [];
+  for (const it of items) {
+    if (it.status !== 'done') continue;
+    for (const pg of splitPages(it.md || '')) {
+      const plain = mdPlainText(pg.md), lower = plain.toLocaleLowerCase(), needle = q.toLocaleLowerCase(); let at = 0, hits = 0;
+      while ((at = lower.indexOf(needle, at)) >= 0 && found.length < 100) {
+        const start = Math.max(0, at - 70), end = Math.min(plain.length, at + q.length + 90), snippet = plain.slice(start, end).replace(/\s+/g, ' ').trim();
+        found.push({ it, page: pg.n, snippet }); at += Math.max(1, needle.length); hits++;
+      }
+      if (found.length >= 100) break;
+    }
+    if (found.length >= 100) break;
+  }
+  if (!found.length) { box.textContent = 'Không tìm thấy trong tài liệu đã xử lý ở phiên này.'; return; }
+  box.append(el('div', { class: 'msg' }, `${found.length}${found.length === 100 ? '+' : ''} kết quả trong các tài liệu đã xử lý ở phiên này:`));
+  for (const hit of found) {
+    const b = el('button', { type: 'button', class: 'search-hit' }, `${hit.it.file?.name || 'Tài liệu'} · trang ${hit.page}: ${hit.snippet}`);
+    b.onclick = () => { hit.it.node?.scrollIntoView({ behavior: 'smooth', block: 'start' }); hit.it.ui?.ta?.focus(); };
+    box.append(b);
+  }
+};
+$('#contentQuery').addEventListener('keydown', e => { if (e.key === 'Enter') $('#contentSearchRun').click(); });

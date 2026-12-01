@@ -51,3 +51,14 @@ Mặc định ("Tesseract đọc trước, AI chỉ sửa chỗ sai"): Tesseract
 
 ## Lưu ảnh chụp từ camera
 Khi bấm "Xong" trong chế độ quét camera, ảnh gốc được lưu: trên điện thoại mở bảng chia sẻ (chọn "Lưu hình ảnh"/"Save Image" để vào thư viện Ảnh), trên máy tính tải file về. Mỗi kết quả ảnh cũng có nút "💾 Lưu ảnh gốc". Tắt bằng ô tick trong màn hình camera.
+
+## Công cụ scan / PDF
+- Tesseract offline có tiếng Việt, English, 日本語 và 简体中文; có thể so OCR ảnh gốc với ảnh đã tăng cường rồi chọn kết quả có tín hiệu tốt hơn.
+- Bộ lọc ảnh: Magic Color thích nghi, đen trắng, thang xám, tăng nét và khử chấm nhỏ. Cả bộ lọc và so sánh OCR có thể tắt.
+- PDF toolkit chạy cục bộ: gộp, tách trang, sắp xếp, xoay, đóng dấu, ký bằng ảnh, che kín vùng nhạy cảm, nén, khóa/mở khóa, ảnh→PDF, thẻ hai mặt→A4, DOCX→PDF qua hộp thoại in.
+- Nén/khóa/mở khóa/che kín raster hóa trang PDF. Bản đầu ra mất lớp chữ, liên kết và khả năng tìm kiếm; OCR→Word dùng luồng chuyển đổi chính và vẫn giữ bảng/công thức theo mức nhận dạng được.
+- Tìm kiếm nội dung chạy trên kết quả đã xử lý trong phiên trình duyệt hiện tại.
+
+Đây là bản web tương thích với các luồng công khai của e-Scanner. Nó không dùng Apple Vision, Face ID hay kho tài liệu mã hóa của iOS; tính năng camera hiện chụp thủ công và chưa tự phát hiện viền/căn phối cảnh. `escanner-agent-kit` là bộ công cụ quy trình phát triển, không chứa mã nguồn OCR của ứng dụng.
+
+Thư viện bổ sung trong `libs/`: pdf-lib và PDFKit (MIT); mô hình Tesseract `jpn` và `chi_sim` (Apache-2.0). Xem các tệp license cạnh thư viện.
