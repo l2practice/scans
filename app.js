@@ -596,7 +596,7 @@ async function ocrCells(cv, t, opts, done, total) {
       }
       texts.push(tx); cc.width = 0;
     }
-  } finally { await worker.setParameters({ tessedit_pageseg_mode: '3' }); ocr.onProgress = saved; }
+  } finally { await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' }); ocr.onProgress = saved; } // '6' = mặc định của tesseract.js; đặt '3' làm các lượt quét SAU một ảnh có bảng đọc ra rỗng/thiếu chữ
   return texts;
 }
 async function canvasPic(cv, maxDim = 1400, q = 0.72) {
