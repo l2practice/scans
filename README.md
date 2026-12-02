@@ -13,6 +13,9 @@ Chạy lệnh từ thư mục repo `scans` (cùng cấp với `index.html`, `app
 ## Deploy GitHub Pages
 Đẩy cả thư mục lên repo → Settings → Pages → chọn branch/root.
 
+## PDF → Word giữ định dạng
+Bật "Giữ hình, màu, bảng, phông khi chuyển PDF → Word" (mặc định bật): hình/biểu đồ được tách và đặt đúng vị trí (hai hình cạnh nhau vẫn cạnh nhau), giữ màu chữ, bảng có đường kẻ, dấu đầu dòng, phông chữ và cỡ chữ, cỡ giấy và lề của PDF. Trang quét: dò hình và bảng trên ảnh. Kiểm tra: `NODE_PATH=$(npm root -g) node tests/pdf-to-docx/run.cjs`.
+
 ## Khi sửa file .js
 Chạy `node tools/stamp-versions.mjs` trước khi commit: lệnh này đóng dấu `?v=<hash>` cho các script trong `index.html` để trình duyệt không giữ bản cũ (GitHub Pages cache 10 phút).
 
