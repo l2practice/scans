@@ -177,10 +177,20 @@ function layoutToMd(lines, W, o) {
     blocks.push({ type: 'line', s, gap, first: ln.first });
   }
 
+  // các đoạn (runs) cùng kiểu liền nhau gộp thành một cặp thẻ; khoảng trắng đứng NGOÀI thẻ
+  const runsOf = s => {
+    const rs = s.runs && s.runs.length ? s.runs : [{ t: s.t, b: s.b, i: s.i }], out = [];
+    for (const r of rs) { const k = out[out.length - 1]; if (k && k.b === !!r.b && k.i === !!r.i) k.t += r.t; else out.push({ t: r.t, b: !!r.b, i: !!r.i }); }
+    return out;
+  };
   const fmt = s => {
-    const t = esc(s.t);
-    if (o.rich) return (s.b || (o.boldCaps && isUpper(s.t) && s.t.length < 90)) ? `<b>${s.i ? '<i>' + t + '</i>' : t}</b>` : (s.i ? `<i>${t}</i>` : t);
-    return s.b ? `**${s.t}**` : s.t;
+    if (o.rich && o.boldCaps && isUpper(s.t) && s.t.length < 90) return `<b>${esc(s.t)}</b>`;
+    const rs = runsOf(s), all = rs.every(r => r.b) ;
+    return rs.map(r => {
+      const lead = r.t.match(/^\s*/)[0], trail = r.t.match(/\s*$/)[0], core = r.t.trim(); if (!core) return r.t;
+      if (o.rich) { const t = esc(core); return lead + (r.b && r.i ? `<b><i>${t}</i></b>` : r.b ? `<b>${t}</b>` : r.i ? `<i>${t}</i>` : t) + trail; }
+      return lead + (r.b && r.i ? `***${core}***` : r.b ? `**${core}**` : r.i ? `*${core}*` : core) + trail;
+    }).join('');
   };
   const emitTable = t => {
     const mid = t.cols === 2 ? tblMid(t) : null;
@@ -207,7 +217,7 @@ function layoutToMd(lines, W, o) {
     let text;
     if (brk) text = p.lines.map(fmt).join(o.rich ? '<br>' : '  \n');
     else text = p.lines.map(fmt).reduce((a, b) => /\p{Ll}-$/u.test(a) && /^\p{Ll}/u.test(b) ? a.slice(0, -1) + b : a + ' ' + b);
-    const boldAny = p.lines.some(l => l.b);
+    const boldAny = p.lines.some(l => l.b || (l.runs && l.runs.some(r => r.b)));
     if (o.rich && (align !== 'left' || p.indent || p.bullet || boldAny || /<b>|<i>/.test(text) || brk && p.lines.length > 1)) {
       return `<p${align !== 'left' ? ` align="${align}"` : ''}${p.indent ? ' data-indent="1"' : ''}>${text}</p>`;
     }
@@ -215,6 +225,8 @@ function layoutToMd(lines, W, o) {
   };
 
   // 2) gộp dòng thành đoạn, nhận diện căn lề / thụt đầu dòng / tiêu đề
+  const gaps = blocks.filter(b => b.type === 'line' && b.gap < 1e8 && b.gap >= 0).map(b => b.gap).sort((a, b) => a - b);
+  const baseGap = gaps.length >= 4 ? Math.max(medH * 0.1, gaps[Math.floor(gaps.length * 0.4)]) : medH * 0.25, joinGap = Math.max(medH * 0.35, baseGap * 1.4); // khoảng cách dòng trong một đoạn (đo ngay trên trang) so với khoảng ngắt đoạn
   const out = []; let para = null;
   const flush = () => { if (para) { out.push(emitPara(para)); para = null; } };
   const bulletRe = /^([-–•●▪+*]|\d{1,2}[.)]|[a-zđ][.)])\s/i;
@@ -227,12 +239,12 @@ function layoutToMd(lines, W, o) {
     const indent = align === 'left' && gl > CW * 0.025 && gl < CW * 0.25;
     const bullet = bulletRe.test(s.t);
     let head = 0;
-    if (o.body && s.sz && align === 'left') { const r = s.sz / o.body; if (r >= 1.3 && s.t.length < 140) head = r >= 1.8 ? 1 : r >= 1.45 ? 2 : 3; }
+    if (o.body && s.sz && align === 'left') { const r = s.sz / o.body, allB = s.runs && s.runs.length && s.runs.reduce((a, x) => a + (x.b ? x.t.length : 0), 0) >= s.t.length * 0.75; if ((r >= 1.3 || (r >= 1.1 && allB && s.t.length < 90)) && s.t.length < 140) head = r >= 1.8 ? 1 : r >= 1.45 ? 2 : 3; }
     const pl = para && para.lines[para.lines.length - 1];
     let join = false;
     if (para && head && para.head === head && b.gap < medH * 0.6) join = true;
-    else if (para && !head && !para.head && !bullet && !b.first && para.align === align && b.gap < medH * 0.35) {
-      if (align === 'center') join = true;
+    else if (para && !head && !para.head && !bullet && !b.first && para.align === align && b.gap < joinGap) {
+      if (align === 'center') join = !(pl.sz && s.sz && (s.sz / pl.sz > 1.2 || s.sz / pl.sz < 0.83)) && !(pl.runs && s.runs && pl.runs.every(r => r.b) !== s.runs.every(r => r.b));
       else if (align === 'left' && !indent) join = pl.x1 >= R - CW * 0.25;
     }
     if (join) para.lines.push(s); else { flush(); para = { lines: [s], align, indent, bullet, head }; }
@@ -242,6 +254,114 @@ function layoutToMd(lines, W, o) {
 }
 
 /* Dòng từ Tesseract → cấu trúc chung (tách cột theo khoảng trống lớn giữa các từ) */
+/* Dòng chữ rất to (tiêu đề) Tesseract đọc kém dấu (ĐỀ CƯƠNG → DE CUONG): cắt dòng từ ảnh xám gốc, thu nhỏ về cao ~34px rồi đọc lại ở chế độ 1 dòng;
+   chỉ nhận khi nhiều chữ có dấu hơn / ít âm tiết lạ hơn. */
+async function rereadBigLines(worker, paras, src) {
+  const lines = paras.flatMap(p => p.lines || []).filter(l => l.words && l.words.length);
+  if (lines.length < 3) return 0;
+  const hs = lines.map(l => l.bbox.y1 - l.bbox.y0), body = median(hs), big = lines.filter(l => { const h = l.bbox.y1 - l.bbox.y0; return h >= 40 && h >= body * 1.3 && h <= 220; }).slice(0, 12);
+  const sus = lines.filter(l => !big.includes(l) && l.words.length >= 2 && lineBad((l.text || '').trim()) >= 1 && l.bbox.y1 - l.bbox.y0 >= 10).slice(0, 40); // dòng có chữ nghi sai (từ điển âm tiết): đọc lại ở cỡ chuẩn
+  if (!big.length && !sus.length) return 0;
+  let n = 0; const marks = t => (t.match(/[̀-ͯđĐƠơƯư]|[ăâêôơưđĂÂÊÔƠƯĐ]/g) || []).length + (t.normalize('NFD').match(/[̀-ͯ]/g) || []).length;
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: '7' });
+    for (const l of [...big, ...sus]) {
+      const isBig = big.includes(l), bb = l.bbox, lh = bb.y1 - bb.y0, pad = Math.round(lh * 0.3), x0 = Math.max(0, bb.x0 - pad), y0 = Math.max(0, bb.y0 - pad), x1 = Math.min(src.width, bb.x1 + pad), y1 = Math.min(src.height, bb.y1 + pad);
+      const k = Math.min(4, Math.max(0.3, (isBig ? 34 : 40) / lh)), cw = Math.round((x1 - x0) * k), ch = Math.round((y1 - y0) * k); if (cw < 20 || ch < 12) continue;
+      const cv = el('canvas'); cv.width = cw; cv.height = ch; const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cw, ch); g.imageSmoothingQuality = 'high'; g.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, cw, ch);
+      const { data } = await worker.recognize(cv); cv.width = cv.height = 0;
+      const ws = ((data.blocks || []).flatMap(b => b.paragraphs || []).flatMap(q => q.lines || [])).flatMap(q => q.words || []).filter(w => w.text && w.text.trim());
+      if (!ws.length) continue;
+      const text = ws.map(w => w.text.trim()).join(' '), old = (l.text || '').trim(), lt = t => t.replace(/[^\p{L}\p{N}]/gu, '').length;
+      if (lt(text) < lt(old) * 0.8) continue;
+      const better = isBig ? (marks(text) > marks(old) || lineBad(text) < lineBad(old) || data.confidence > l.confidence + 6) : (lineBad(text) < lineBad(old) && lt(text) >= lt(old) * 0.9);
+      if (!better) continue;
+      l.words = ws.map(w => ({ ...w, bbox: { x0: x0 + w.bbox.x0 / k, y0: y0 + w.bbox.y0 / k, x1: x0 + w.bbox.x1 / k, y1: y0 + w.bbox.y1 / k } }));
+      l.text = text + '\n'; l.confidence = data.confidence; n++;
+    }
+  } catch (e) { console.warn('rereadBigLines:', e.message); }
+  finally { await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' }); }
+  return n;
+}
+function lineBad(t) { return viReady() ? VI.scan(t, { withSuggestion: false }).length + VI.asciiSuspects(t).length : 0; }
+
+/* Dấu đầu dòng (•, ●, -): Tesseract hay đọc thành chữ lạ (s, e, ©) hoặc bỏ mất. Nhận biết bằng hình: vật nhỏ, gọn, nằm trước từ đầu dòng
+   (hoặc chính "từ" đầu là một ký tự lẻ). Dòng được đánh dấu l._bullet; ocrLines đặt lại "• " ở đầu dòng. */
+function detectBullets(paras, src) {
+  const g = src.getContext('2d', { willReadFrequently: true });
+  for (const p of paras) for (const l of (p.lines || [])) {
+    const ws = (l.words || []).filter(w => w.text && w.text.trim()).sort((a, b) => a.bbox.x0 - b.bbox.x0); if (ws.length < 2) continue;
+    const lh = median(ws.map(w => w.bbox.y1 - w.bbox.y0)); if (!(lh >= 10)) continue;
+    const f = ws[0], nx = ws[1], ft = f.text.trim(), gap = nx.bbox.x0 - f.bbox.x1, fw = f.bbox.x1 - f.bbox.x0, fh = f.bbox.y1 - f.bbox.y0;
+    if (ft.length <= 2 && !/^[-–—*+|¦\[\](){}\\/_=]$/.test(ft) && !/^\d+[.)]?$|^[A-Za-zĐđ][.)]$/.test(ft) && /^[•●○◦▪■□·∙»«©®¢¤°eosSOcC]$/u.test(ft) && fw < lh * 1.1 && fh < lh * 1.3 && gap > lh * 0.35) { l._bullet = true; l.words = l.words.filter(w => w !== f); continue; }
+    const rx0 = Math.max(0, Math.floor(f.bbox.x0 - lh * 3.2)), rx1 = Math.floor(f.bbox.x0 - lh * 0.2), ry0 = Math.max(0, Math.floor(l.bbox.y0)), ry1 = Math.min(src.height, Math.ceil(l.bbox.y1)), W = rx1 - rx0, H = ry1 - ry0;
+    if (W < lh * 0.5 || H < 6) continue;
+    const d = g.getImageData(rx0, ry0, W, H).data; let mn = 255, mx = 0; const gr = new Uint8Array(W * H);
+    for (let i = 0, q = 0; i < gr.length; i++, q += 4) { const v = (d[q] * 77 + d[q + 1] * 151 + d[q + 2] * 28) >> 8; gr[i] = v; if (v < mn) mn = v; if (v > mx) mx = v; }
+    if (mx - mn < 60) continue;
+    const thr = (mn + mx) / 2; let x0 = W, x1 = -1, y0 = H, y1 = -1, cnt = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (gr[y * W + x] < thr) { cnt++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1, cy = (y0 + y1) / 2;
+    if (cnt >= lh * lh * 0.02 && cnt <= lh * lh * 0.6 && bw >= lh * 0.12 && bw <= lh * 0.75 && bh >= lh * 0.12 && bh <= lh * 0.75 && cy >= H * 0.3 && cy <= H * 0.9 && cnt >= bw * bh * 0.45 && bw / bh >= 0.5 && bw / bh <= 2.2 && x0 > 0 && y0 > 0 && x1 < W - 1 && y1 < H - 1) l._bullet = true; // vật nhỏ, gần vuông/tròn, không chạm mép vùng (loại đường viền khung, con dấu)
+  }
+}
+
+/* Nhận diện in đậm / in nghiêng từ HÌNH ẢNH (Tesseract LSTM không báo font): với mỗi từ ≥3 chữ,
+   - độ dày nét = 2·diện tích mực / chu vi mực, chuẩn hoá theo chiều cao từ; từ dày hơn hẳn mức trung vị của trang → đậm;
+   - độ nghiêng: thử "kéo thẳng" các nét đứng (cắt xiên); nếu cột mực sắc nét hơn rõ rệt khi kéo thẳng → nghiêng. */
+function annotateWords(paras, cv) {
+  const g = cv.getContext('2d', { willReadFrequently: true }), words = [];
+  paras.forEach(p => (p.lines || []).forEach(l => (l.words || []).forEach(w => {
+    const t = (w.text || '').trim(), bw = w.bbox.x1 - w.bbox.x0, bh = w.bbox.y1 - w.bbox.y0;
+    if (t.replace(/[^\p{L}\p{N}]/gu, '').length >= 3 && bw >= 12 && bh >= 9 && bw * bh < 3e5 && w.confidence >= 55) words.push(w);
+  })));
+  if (words.length < 8) return;
+  for (const w of words) {
+    const x0 = Math.max(0, Math.floor(w.bbox.x0)), y0 = Math.max(0, Math.floor(w.bbox.y0)), W = Math.min(cv.width, Math.ceil(w.bbox.x1)) - x0, H = Math.min(cv.height, Math.ceil(w.bbox.y1)) - y0;
+    if (W < 6 || H < 6) continue;
+    const d = g.getImageData(x0, y0, W, H).data, gr = new Uint8Array(W * H), hist = new Uint32Array(256);
+    for (let i = 0, q = 0; i < gr.length; i++, q += 4) { const v = (d[q] * 77 + d[q + 1] * 151 + d[q + 2] * 28) >> 8; gr[i] = v; hist[v]++; }
+    // nền = phân vị 85%, mực = phân vị 3%: độ đậm D ∈ [0,1] theo thang xám (độ chính xác dưới điểm ảnh, không nhị phân hoá)
+    let acc = 0, bg = 255, fg = 0; for (let t = 0; t < 256; t++) { acc += hist[t]; if (acc >= W * H * 0.03 && fg === 0) fg = t; if (acc >= W * H * 0.85) { bg = t; break; } }
+    if (bg - fg < 50) continue;
+    const D = new Float32Array(W * H); let area = 0;
+    for (let i = 0; i < D.length; i++) { const v = (bg - gr[i]) / (bg - fg); D[i] = v < 0 ? 0 : v > 1 ? 1 : v; area += D[i]; }
+    if (area < 12) continue;
+    // chu vi hiệu dụng = tổng biến thiên (|∂x|+|∂y|); nét rộng w, dài L: diện tích ≈ wL, biến thiên ≈ 2L → w ≈ 2·diện tích / biến thiên
+    let tv = 0;
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; tv += Math.abs(D[i + 1] - D[i - 1]) * 0.5 + Math.abs(D[i + W] - D[i - W]) * 0.5; }
+    w._swpx0 = tv > 0 ? 2 * area / tv : 0;
+    { // độ rộng NÉT ĐỨNG: tích phân độ đậm của các đoạn mực ngắn (≤ 0.3H) nằm ngang trong dải giữa chữ; lấy trung vị (nét mảnh/serif ít ảnh hưởng)
+      const runs = [], ya = Math.floor(H * 0.4), yb = Math.ceil(H * 0.8), maxLen = Math.max(4, H * 0.3);
+      for (let y = ya; y < yb; y++) { let len = 0, sum = 0; for (let x = 0; x <= W; x++) { const v = x < W ? D[y * W + x] : 0; if (v > 0.2) { len++; sum += v; } else { if (len && len <= maxLen) runs.push(sum); len = 0; sum = 0; } } }
+      runs.sort((p, q) => p - q); w._swpx = runs.length >= 3 ? runs[runs.length >> 1] : 0;
+    }
+    // độ nghiêng: so độ "nhọn" của hình chiếu cột khi cắt xiên với các góc 0 / 0.14 / 0.24 (trên độ đậm D)
+    const sharp = k => { const pad = Math.ceil(k * H) + 2, col = new Float32Array(W + pad); for (let y = 0; y < H; y++) { const sh = Math.round(k * (H - 1 - y)); for (let x = 0; x < W; x++) col[x + pad - sh - 1] += D[y * W + x]; } let sq = 0; for (const c of col) sq += c * c; return sq; };
+    const s0 = sharp(0); w._slant = Math.max(sharp(0.14), sharp(0.24)) / (s0 || 1);
+  }
+  // chuẩn hoá độ dày nét theo chiều cao TRUNG VỊ của dòng (từ có dấu/đuôi chữ cao hơn không làm lệch)
+  const lineWords = [];
+  paras.forEach(p => (p.lines || []).forEach(l => { const ws = (l.words || []).filter(w => w.text && w.text.trim()); if (ws.length) lineWords.push(ws); }));
+  for (const ws of lineWords) { const lh = median(ws.map(w => w.bbox.y1 - w.bbox.y0)); for (const w of ws) if (w._swpx) w._sw = w._swpx / lh; }
+  const sws = words.map(w => w._sw).filter(v => v > 0).sort((a, b) => a - b); if (sws.length < 8) return;
+  const med = sws[sws.length >> 1], rel = sws.map(v => Math.abs(v - med)).sort((x, y) => x - y), sigma = 1.4826 * rel[rel.length >> 1]; // độ nhiễu của trang (ảnh nghiêng/mờ/JPEG → ngưỡng cao hơn)
+  const thrW = Math.max(med * 1.3, med + 3 * sigma), thrL = Math.max(med * 1.3, med + 2 * sigma);
+  const noisy = sigma > med * 0.12; // ảnh nghiêng/mờ/nhiều phông: độ dày nét không đáng tin → bỏ nhận diện in đậm (đo: trang tốt 0.04–0.09, ảnh nghiêng 0.24)
+  for (const w of words) { w._b = !noisy && w._sw > thrW; w._i = w._slant > 1.0; }
+  // làm mượt theo dòng: trung vị cả dòng cao (≥3 từ) → cả dòng đậm; nghiêng: phần lớn chữ → cả dòng; từ ngắn kẹp giữa hai từ cùng kiểu → theo kiểu đó
+  const letters = w => (w.text || '').replace(/[^\p{L}\p{N}]/gu, '').length, inSet = new Set(words);
+  for (const ws of lineWords) {
+    const ann = ws.filter(w => inSet.has(w) && w._sw > 0);
+    if (!noisy && ann.length >= 3) { const m = ann.map(w => w._sw).sort((x, y) => x - y)[ann.length >> 1]; if (m > thrL) ws.forEach(w => { w._b = true; }); }
+    for (const key of ['_b', '_i']) {
+      const a2 = ws.filter(w => inSet.has(w)), tot = a2.reduce((q, w) => q + letters(w), 0), hit = a2.reduce((q, w) => q + (w[key] ? letters(w) : 0), 0);
+      if (key === '_i' && a2.length >= 2 && tot && hit / tot >= 0.5) { ws.forEach(w => { w[key] = true; }); continue; }
+      for (let k = 1; k < ws.length - 1; k++) if (!ws[k][key] && letters(ws[k]) <= 3 && ws[k - 1][key] && ws[k + 1][key]) ws[k][key] = true;
+    }
+  }
+}
+
 function ocrLines(paras, clean) {
   // clean: loại từ/dòng "rác" do chữ ký, con dấu, hình, đường kẻ bị đọc nhầm thành chữ (độ tin cậy thấp, toàn ký hiệu, ký tự lẻ)
   const okWord = w => {
@@ -270,9 +390,13 @@ function ocrLines(paras, clean) {
     const segs = []; let cur = null;
     for (const w of ws) {
       if (cur && w.bbox.x0 - cur.x1 > medH * 2.5) { segs.push(cur); cur = null; }
-      if (!cur) cur = { t: w.text, x0: w.bbox.x0, x1: w.bbox.x1 }; else { cur.t += ' ' + w.text; cur.x1 = w.bbox.x1; }
+      const wt = w.text.trim(), wb = !!w._b, wi = !!w._i, wh = w.bbox.y1 - w.bbox.y0;
+      if (!cur) cur = { t: wt, x0: w.bbox.x0, x1: w.bbox.x1, runs: [{ t: wt, b: wb, i: wi }], hs: [wh] };
+      else { cur.t += ' ' + wt; cur.x1 = w.bbox.x1; cur.runs.push({ t: ' ' + wt, b: wb, i: wi }); cur.hs.push(wh); }
     }
     segs.push(cur); r.segs = segs;
+    segs.forEach(sg => { if (sg.hs) { sg.sz = [...sg.hs].sort((a, b) => a - b)[Math.min(sg.hs.length - 1, Math.floor(sg.hs.length * 0.7))]; delete sg.hs; } });
+    if (r.l._bullet && segs[0]) { segs[0].t = '• ' + segs[0].t; segs[0].runs.unshift({ t: '• ', b: false, i: false }); }
   });
   return mergeRows(raw);
 }
@@ -488,7 +612,8 @@ const useAiOcr = opts => opts.engine !== 'tess' && (opts.aiMode === 'full' || op
 async function ocrCanvas(cv, opts) {
   if (useAiOcr(opts)) return aiOcr(cv, opts);
   const tables = opts.tables ? TBL.detect(cv) : []; // dò khung bảng trên ảnh gốc (trước khi nhị phân hoá)
-  if (opts.pre) preprocess(cv, opts.clean);
+  let gray = null;
+  if (opts.pre) { gray = el('canvas'); gray.width = cv.width; gray.height = cv.height; gray.getContext('2d').drawImage(cv, 0, 0); preprocess(cv, opts.clean); } // giữ bản xám gốc để đo nét/nghiêng (in đậm, in nghiêng)
   const worker = await getWorker(opts.lang);
   let work = cv;
   if (tables.length) { // làm trắng vùng bảng để OCR phần chữ còn lại; bảng sẽ OCR theo từng ô
@@ -506,13 +631,16 @@ async function ocrCanvas(cv, opts) {
     return mean < 55 || letters < txt.length * 0.5 || letters < 6;
   };
   const paras = opts.clean && (data.blocks || []).length ? data.blocks.filter(b => !junkBlock(b)).flatMap(b => b.paragraphs || []) : allParas;
+  if (gray && opts.lang && /vie/.test(opts.lang)) await rereadBigLines(worker, paras, gray);
+  if (gray) detectBullets(paras, gray);
+  annotateWords(paras, gray || cv); if (gray) gray.width = gray.height = 0;
   let lines = ocrLines(paras, opts.clean);
   if (opts.clean) { // van an toàn: nếu lọc làm mất >15% chữ so với không lọc thì coi là lọc quá tay → giữ bản không lọc
     const cnt = ls => ls.reduce((a, l) => a + l.segs.reduce((b, sg) => b + sg.t.replace(/[^\p{L}\p{N}]/gu, '').length, 0), 0);
     const base = ocrLines(allParas, false);
     if (cnt(lines) < cnt(base) * 0.85) lines = base;
   }
-  const lo = { rich: opts.layout, keepBr: opts.keepBr, boldCaps: true };
+  const lo = { rich: opts.layout, keepBr: opts.keepBr, boldCaps: true, body: median(lines.map(l => median(l.segs.map(sg => sg.sz || 0).filter(Boolean)) || 0).filter(Boolean)) };
   const lay = ls => ls.length ? layoutToMd(ls, cv.width, lo) : '';
   let md;
   if (!tables.length) {
