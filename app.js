@@ -1157,6 +1157,67 @@ async function pdfImageBoxes(page, vp) {
   }
   return out.sort((p, q) => p.y0 - q.y0 || p.x0 - q.x0);
 }
+/* Hình vector (biểu đồ, sơ đồ vẽ bằng nét): ý tưởng của Luka-Loop figure_detector – gom các nét vẽ thành cụm (dung sai 5pt), loại đường kẻ trang trí/nền/khung bảng/khung chữ,
+   kéo thêm nhãn trục ngắn sát mép, ghép chú thích "Hình/Figure/Biểu đồ/Sơ đồ n", gộp mảnh cùng một chú thích. Trả về các hộp (toạ độ viewport scale 1) + số chữ nằm trong. */
+const FIG_CAP = /^\s*(hình|hình ảnh|biểu đồ|sơ đồ|figure|fig\.?|chart|diagram|scheme)\s*\d+/i;
+async function pdfVectorBoxes(page, vp, tc, avoid) {
+  const OPS = pdfjsLib.OPS; let ol; try { ol = await page.getOperatorList(); } catch { return []; }
+  const mul = (A, B) => [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
+  const paint = new Set([OPS.stroke, OPS.closeStroke, OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke].filter(x => x !== undefined));
+  const W = vp.width, H = vp.height; let ctm = [1, 0, 0, 1, 0, 0], pend = null; const stack = [], items = [];
+  const bboxOf = (ops, co) => { // hộp của đường dẫn (trước CTM) + số đoạn cong
+    const P = []; let k = 0, curves = 0;
+    for (const o of ops) {
+      if (o === OPS.moveTo || o === OPS.lineTo) { P.push([co[k], co[k + 1]]); k += 2; }
+      else if (o === OPS.curveTo) { P.push([co[k], co[k + 1]], [co[k + 2], co[k + 3]], [co[k + 4], co[k + 5]]); k += 6; curves++; }
+      else if (o === OPS.curveTo2 || o === OPS.curveTo3) { P.push([co[k], co[k + 1]], [co[k + 2], co[k + 3]]); k += 4; curves++; }
+      else if (o === OPS.rectangle) { P.push([co[k], co[k + 1]], [co[k] + co[k + 2], co[k + 1] + co[k + 3]]); k += 4; }
+    }
+    return P.length ? { P, curves } : null;
+  };
+  ol.fnArray.forEach((fn, i) => {
+    const a = ol.argsArray[i];
+    if (fn === OPS.save) stack.push(ctm);
+    else if (fn === OPS.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+    else if (fn === OPS.transform) ctm = mul(ctm, a);
+    else if (fn === OPS.paintFormXObjectBegin) { stack.push(ctm); if (a && a[0]) ctm = mul(ctm, a[0]); }
+    else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+    else if (fn === OPS.constructPath) { const r = a && Array.isArray(a[0]) ? bboxOf(a[0], a[1]) : null; if (r) { const q = r.P.map(([x, y]) => vp.convertToViewportPoint(ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5])); const b = { x0: Math.min(...q.map(p => p[0])), x1: Math.max(...q.map(p => p[0])), y0: Math.min(...q.map(p => p[1])), y1: Math.max(...q.map(p => p[1])), cv: r.curves, n: 1 }; pend = pend ? { x0: Math.min(pend.x0, b.x0), x1: Math.max(pend.x1, b.x1), y0: Math.min(pend.y0, b.y0), y1: Math.max(pend.y1, b.y1), cv: pend.cv + b.cv, n: pend.n + 1 } : b; } }
+    else if (fn === OPS.endPath) pend = null;
+    else if (paint.has(fn) && pend) { items.push(pend); pend = null; }
+  });
+  const ok = items.filter(b => { const w = b.x1 - b.x0, h = b.y1 - b.y0; if (w * h > W * H * 0.7) return false; if (h <= 4 && w >= W * 0.62) return false; if (w <= 4 && h >= H * 0.45) return false; if (h <= 40 && b.y1 < 48) return false; if (b.y0 > H - 40 && h <= 28) return false; return !(avoid || []).some(t => b.x0 >= t.x0 - 3 && b.x1 <= t.x1 + 3 && b.y0 >= t.y0 - 3 && b.y1 <= t.y1 + 3); });
+  if (ok.length < 4 || ok.length > 6000) return [];
+  const T = 5, par = ok.map((_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i]));
+  ok.sort((p, q) => p.x0 - q.x0); const oks = ok.map((b, i) => ({ ...b, i }));
+  for (let i = 0; i < oks.length; i++) for (let j = i + 1; j < oks.length && oks[j].x0 <= oks[i].x1 + T; j++) { const A = oks[i], B = oks[j]; if (B.y0 <= A.y1 + T && A.y0 <= B.y1 + T) { const x = find(i), y = find(j); if (x !== y) par[y] = x; } }
+  const groups = {}; oks.forEach((b, i) => { (groups[find(i)] = groups[find(i)] || []).push(b); });
+  let cands = Object.values(groups).map(g => ({ x0: Math.min(...g.map(b => b.x0)), x1: Math.max(...g.map(b => b.x1)), y0: Math.min(...g.map(b => b.y0)), y1: Math.max(...g.map(b => b.y1)), n: g.reduce((s, b) => s + b.n, 0), cv: g.reduce((s, b) => s + b.cv, 0), thin: g.filter(b => Math.min(b.x1 - b.x0, b.y1 - b.y0) <= 1.5).length, cnt: g.length }));
+  // chữ của trang (toạ độ viewport)
+  const tx = tc.items.filter(i => i.str && i.str.trim()).map(i => { const sz = Math.hypot(i.transform[0], i.transform[1]) || i.height || 10, [x, y] = vp.convertToViewportPoint(i.transform[4], i.transform[5]); return { s: i.str.trim(), x0: x, x1: x + i.width, y0: y - sz * 0.8, y1: y + sz * 0.2, sz }; });
+  const caps = tx.filter(t => FIG_CAP.test(t.s));
+  const inside = (b, t, m = 0) => (t.x0 + t.x1) / 2 >= b.x0 - m && (t.x0 + t.x1) / 2 <= b.x1 + m && (t.y0 + t.y1) / 2 >= b.y0 - m && (t.y0 + t.y1) / 2 <= b.y1 + m;
+  const capOf = b => caps.find(c => c.x1 > b.x0 && c.x0 < b.x1 && ((c.y0 >= b.y1 - 14 && c.y0 - b.y1 <= 96) || (c.y1 <= b.y0 + 14 && b.y0 - c.y1 <= 68)));
+  for (const b of cands) b.cap = capOf(b) || null;
+  for (let ch = true; ch;) { ch = false; for (const b of cands) if (!b.cap) for (const s of cands) { if (!s.cap || s === b) continue; const gx = Math.max(b.x0, s.x0) - Math.min(b.x1, s.x1), ov = Math.min(b.y1, s.y1) - Math.max(b.y0, s.y0); if (gx <= 74 && ov >= 0.5 * Math.min(b.y1 - b.y0, s.y1 - s.y0) && Math.abs(b.y1 - s.y1) <= 40 && !tx.some(t => !FIG_CAP.test(t.s) && t.s.split(/\s+/).length > 3 && t.x0 > Math.min(b.x1, s.x1) && t.x1 < Math.max(b.x0, s.x0) && t.y0 < Math.max(b.y1, s.y1) && t.y1 > Math.min(b.y0, s.y0))) { b.cap = s.cap; ch = true; break; } } }
+  cands = cands.filter(b => {
+    const w = b.x1 - b.x0, h = b.y1 - b.y0, cap = b.cap;
+    const words = tx.filter(t => inside(b, t)).reduce((s, t) => s + t.s.split(/\s+/).length, 0);
+    if (!cap && (w < 42 || h < 42)) return false;
+    if (cap && (w < 24 || h < 24)) return false;
+    if (b.cnt < 3 && !cap) return false;                                   // hình/khung đơn giản
+    if (b.thin >= b.cnt * 0.9 && b.cv < 3 && !cap) return false;           // chỉ toàn đường kẻ mảnh → lưới bảng
+    if (b.cnt <= 4 && words >= 12) return false;                           // khung chữ
+    if (words > 120 && !cap) return false;                                 // bảng/đoạn văn có nền
+    if (words > 200) return false;
+    return true;
+  });
+  // gộp mảnh cùng một chú thích hoặc chạm nhau
+  for (let ch = true; ch;) { ch = false; outer: for (let i = 0; i < cands.length; i++) for (let j = i + 1; j < cands.length; j++) { const A = cands[i], B = cands[j]; const gx = Math.max(A.x0, B.x0) - Math.min(A.x1, B.x1), gy = Math.max(A.y0, B.y0) - Math.min(A.y1, B.y1), same = A.cap && A.cap === B.cap; if ((same && Math.max(gx, gy) <= 74) || (Math.max(gx, gy) <= 4)) { cands[i] = { x0: Math.min(A.x0, B.x0), x1: Math.max(A.x1, B.x1), y0: Math.min(A.y0, B.y0), y1: Math.max(A.y1, B.y1), n: A.n + B.n, cv: A.cv + B.cv, thin: A.thin + B.thin, cnt: A.cnt + B.cnt, cap: A.cap || B.cap }; cands.splice(j, 1); ch = true; break outer; } } }
+  // nhãn trục: chữ ngắn (≤3 từ) sát mép khung
+  for (const b of cands) for (let k = 0; k < 2; k++) for (const t of tx) { if (t.s.split(/\s+/).length > 3 || FIG_CAP.test(t.s) || inside(b, t)) continue; const cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2; const nearX = cx >= b.x0 - 4 && cx <= b.x1 + 4, nearY = cy >= b.y0 - 4 && cy <= b.y1 + 4; if ((nearX && (t.y0 >= b.y1 - 2 && t.y0 - b.y1 <= 16 || t.y1 <= b.y0 + 2 && b.y0 - t.y1 <= 14)) || (nearY && (b.x0 - t.x1 <= 16 && t.x1 <= b.x0 + 2 || t.x0 - b.x1 <= 16 && t.x0 >= b.x1 - 2))) { b.x0 = Math.min(b.x0, t.x0); b.x1 = Math.max(b.x1, t.x1); b.y0 = Math.min(b.y0, t.y0); b.y1 = Math.max(b.y1, t.y1); } }
+  return cands.map(b => ({ x0: Math.max(0, b.x0 - 2), x1: Math.min(W, b.x1 + 2), y0: Math.max(0, b.y0 - 2), y1: Math.min(H, b.y1 + 2), vec: true }));
+}
 async function cropImg(cv, sc, b) { // cắt từ trang đã dựng: giữ đúng hiển thị (mặt nạ, xoay, cắt xén)
   const x0 = Math.max(0, Math.round(b.x0 * sc)), y0 = Math.max(0, Math.round(b.y0 * sc)), w = Math.min(cv.width - x0, Math.round((b.x1 - b.x0) * sc)), h = Math.min(cv.height - y0, Math.round((b.y1 - b.y0) * sc));
   if (w < 8 || h < 8) return null;
@@ -1170,8 +1231,8 @@ async function pdfRenderPage(page) { // dựng trang một lần để lấy hì
   await page.render({ canvasContext: g, viewport: vps }).promise;
   return { cv, sc, w: cv.width, h: cv.height, data: g.getImageData(0, 0, cv.width, cv.height).data };
 }
-async function pdfPageImages(page, pg) { // → [{y0,y1,img:{id,x0,x1,w,h}}] để chèn vào dòng của trang
-  const vp = page.getViewport({ scale: 1 }), boxes = await pdfImageBoxes(page, vp), out = [];
+async function pdfPageImages(page, pg, extra) { // → [{y0,y1,img:{id,x0,x1,w,h}}] để chèn vào dòng của trang
+  const vp = page.getViewport({ scale: 1 }), rb = await pdfImageBoxes(page, vp), ar = b => (b.x1 - b.x0) * (b.y1 - b.y0), olap = (p, q) => Math.max(0, Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0)) * Math.max(0, Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0)), boxes = rb.concat((extra || []).filter(v => !rb.some(r => olap(v, r) >= ar(v) * 0.5))), out = [];
   for (const b of boxes) { const c = await cropImg(pg.cv, pg.sc, b); if (!c) continue; const id = newImgId(); IMGS.set(id, c); out.push({ y0: b.y0, y1: b.y1, img: { id, x0: b.x0, x1: b.x1, w: c.w, h: c.h } }); }
   return out;
 }
@@ -1215,11 +1276,13 @@ async function convertPdf(file, ctx) {
       let pg = null, tbls = [];
       if (opts.keepImg) { try { pg = await pdfRenderPage(page); if (opts.tables) tbls = TBL.detect(pg.cv, { cov: 0.8 }).filter(t => t.nr >= 2 && t.nc >= 2); } catch (e) { console.warn('dựng trang PDF:', e.message); pg = null; } }
       const inTbl = i => pg && tbls.some(t => { const cx = i.x * pg.sc + i.w * pg.sc / 2, cy = (i.base - i.sz * 0.3) * pg.sc; return cx >= t.x0 - 2 && cx <= t.x1 + 2 && cy >= t.y0 - 2 && cy <= t.y1 + 2; });
+      let vecs = []; if (pg) { try { const vp1 = page.getViewport({ scale: 1 }); vecs = await pdfVectorBoxes(page, vp1, tc, tbls.map(t => ({ x0: t.x0 / pg.sc, x1: t.x1 / pg.sc, y0: t.y0 / pg.sc, y1: t.y1 / pg.sc }))); } catch (e) { console.warn('hình vector:', e.message); } }
+      const inVec = vecs.length ? (i => vecs.some(v => { const cx = i.x + i.w / 2, cy = i.base - i.sz * 0.3; return cx >= v.x0 && cx <= v.x1 && cy >= v.y0 && cy <= v.y1; })) : null;
       const hb = heads.get(n) || [], isHead = hb.length ? (i => hb.some(b => Math.abs(i.base - b) <= 3)) : null; if (hb.length) nHeads++;
-      const pl = await pdfPageLines(page, tc, pg, tbls.length || isHead ? (i => (tbls.length && inTbl(i)) || (isHead && isHead(i))) : null);
+      const pl = await pdfPageLines(page, tc, pg, tbls.length || isHead || inVec ? (i => (tbls.length && inTbl(i)) || (isHead && isHead(i)) || (inVec && inVec(i))) : null);
       const tblExt = [];
       if (pg) {
-        try { pl.lines.push(...await pdfPageImages(page, pg)); } catch (e) { console.warn('hình PDF:', e.message); }
+        try { pl.lines.push(...await pdfPageImages(page, pg, vecs)); } catch (e) { console.warn('hình PDF:', e.message); }
         for (const t of tbls) { // bảng có đường kẻ: lưới từ ảnh trang + chữ của lớp chữ → ô gộp suy ra từ chữ và đường kẻ
           const ws = tc.items.filter(i => i.str && i.str.trim()).map(i => { const hh = (Math.hypot(i.transform[0], i.transform[1]) || i.height || 10) * pg.sc, base = (page.view[3] - i.transform[5]) * pg.sc; return { t: i.str.trim(), x0: (i.transform[4] - page.view[0]) * pg.sc, x1: (i.transform[4] - page.view[0] + i.width) * pg.sc, y0: base - hh * 0.8, y1: base + hh * 0.2 }; })
             .filter(w => (w.x0 + w.x1) / 2 >= t.x0 - 2 && (w.x0 + w.x1) / 2 <= t.x1 + 2 && (w.y0 + w.y1) / 2 >= t.y0 - 2 && (w.y0 + w.y1) / 2 <= t.y1 + 4);

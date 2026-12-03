@@ -19,6 +19,11 @@ Bật "Giữ hình, màu, bảng, phông khi chuyển PDF → Word" (mặc đị
 ## Bảng nhiều cột
 PDF chữ: bảng có đường kẻ giữ ô gộp (rowspan/colspan), bề rộng theo trang, không bẻ chữ trong cột hẹp; bảng không đường kẻ được chia cột theo khoảng trống (kể cả ô trống, tiêu đề căn giữa/số căn phải). Ảnh chụp bảng: quét cả bảng một lượt (đã xoá đường kẻ), ô yếu mới đọc lại riêng, số điểm sửa theo định dạng cột. Ảnh nhỏ/mờ (dưới ~800px) nên dùng chế độ AI. Kiểm tra: `NODE_PATH=$(npm root -g) node tests/pdf-tables/run.cjs`.
 
+## PDF: đầu/chân trang lặp và hình vector
+
+- **Đầu/chân trang lặp**: hàng trên cùng (≤14% trang) và dưới cùng (≥88%) có cùng chữ (số → `#`) ở ≥2 trang khác trong ±8 trang, cùng độ cao ±3pt thì bị bỏ (tuỳ chọn "Bỏ đầu trang / chân trang lặp lại"). Hàng toàn số vẫn phải đổi giữa các trang mới tính là số trang. Test: `tests/running-heads`.
+- **Hình vector** (biểu đồ, sơ đồ vẽ bằng nét, không phải ảnh nhúng): gom các nét vẽ thành cụm (dung sai 5pt), loại đường kẻ trang trí, nền trang, lưới bảng, khung chữ; kéo thêm nhãn trục ngắn sát mép; ghép chú thích "Hình/Figure/Biểu đồ/Sơ đồ n" (dưới ≤96pt, trên ≤68pt, lan sang hình cùng hàng); gộp mảnh chung chú thích. Vùng được cắt từ trang đã dựng thành ảnh, chữ nằm trong (nhãn trục) không lặp lại thành văn bản. Test: `tests/pdf-vector`. Ý tưởng theo `figure_detector` của Luka-Loop (chỉ ý tưởng, không dùng mã – dự án đó theo AGPL).
+
 ## Khi sửa file .js
 Chạy `node tools/stamp-versions.mjs` trước khi commit: lệnh này đóng dấu `?v=<hash>` cho các script trong `index.html` để trình duyệt không giữ bản cũ (GitHub Pages cache 10 phút).
 
