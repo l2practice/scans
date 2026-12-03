@@ -143,13 +143,27 @@ function mergeRows(lines) {
 }
 
 function layoutToMd(lines, W, o) {
-  lines = lines.filter(l => l.segs.length);
-  if (!lines.length) return '';
+  // hình (từ PDF): gom các hình nằm ngang hàng thành một hàng; chèn vào dòng theo vị trí dọc
+  const imgs = lines.filter(l => l.img).sort((a, b) => a.y0 - b.y0 || a.img.x0 - b.img.x0), imgRows = [];
+  for (const im of imgs) { const r = imgRows[imgRows.length - 1]; if (r && Math.min(r.y1, im.y1) - Math.max(r.y0, im.y0) > 0.5 * Math.min(r.y1 - r.y0, im.y1 - im.y0)) { r.imgs.push(im.img); r.y0 = Math.min(r.y0, im.y0); r.y1 = Math.max(r.y1, im.y1); } else imgRows.push({ y0: im.y0, y1: im.y1, imgs: [im.img] }); }
+  const raws = lines.filter(l => l.raw);
+  lines = lines.filter(l => l.segs && l.segs.length);
+  if (!lines.length && !imgRows.length && !raws.length) return '';
   const medH = median(lines.map(l => l.y1 - l.y0)) || 12;
   const x0s = [], x1s = [];
   lines.forEach(l => l.segs.forEach(s => { x0s.push(s.x0); x1s.push(s.x1); }));
   x0s.sort((a, b) => a - b); x1s.sort((a, b) => a - b);
-  const L = x0s[Math.floor(x0s.length * 0.1)], R = x1s[Math.floor(x1s.length * 0.9)], CW = Math.max(R - L, 1);
+  // lề = cụm giá trị bị LẶP LẠI ở rìa (văn bản căn đều tạo ra cột lề phải thẳng); không có thì dùng phân vị 10%/90%
+  const edge = (xs, hi) => {
+    if (!xs.length) return hi ? (W || 600) : 0;
+    const tol = Math.max(3, medH * 0.3), cl = [];
+    for (const x of xs) { const c = cl[cl.length - 1]; if (c && x - c.max <= tol) { c.max = x; c.n++; c.sum += x; } else cl.push({ max: x, n: 1, sum: x }); }
+    const ok = cl.filter(c => c.n >= Math.max(2, Math.round(xs.length * 0.05)));
+    if (ok.length) { const c = hi ? ok[ok.length - 1] : ok[0]; return c.sum / c.n; }
+    return xs[Math.floor(xs.length * (hi ? 0.9 : 0.1))];
+  };
+  const pct = (xs, q, d) => xs.length ? xs[Math.floor(xs.length * q)] : d;
+  const L = o.pt ? edge(x0s, false) : pct(x0s, 0.1, 0), R = o.pt ? edge(x1s, true) : pct(x1s, 0.9, W || 600), CW = Math.max(R - L, 1); // PDF chữ: lề theo cụm lặp; ảnh quét: phân vị (nhiễu hơn)
   const tblMid = t => {
     const m = t.rows.filter(r => r.length === 2 && r[0].x0 !== null && r[1].x0 !== null).map(r => (r[0].x1 + r[1].x0) / 2);
     return m.length ? m.reduce((a, b) => a + b) / m.length : null;
@@ -157,12 +171,15 @@ function layoutToMd(lines, W, o) {
 
   // 1) chia dòng thành khối: dòng đơn / hàng của bảng (nhiều cột đứng cạnh nhau)
   const blocks = []; let prev = null;
-  for (const ln of lines) {
+  for (const ln of [...lines, ...raws.map(r => ({ ...r, segs: [], isRaw: true })), ...imgRows.map(r => ({ ...r, segs: [], isImg: true }))].sort((a, b) => a.y0 - b.y0)) {
+    if (ln.isImg) { blocks.push({ type: 'img', imgs: ln.imgs }); prev = ln; continue; }
+    if (ln.isRaw) { blocks.push({ type: 'raw', md: ln.raw }); prev = ln; continue; }
     const gap = prev ? ln.y0 - prev.y1 : 1e9; prev = ln;
     let segs = ln.segs; const last = blocks[blocks.length - 1];
     if (!o.rich && segs.length > 1) segs = [{ ...segs[0], t: segs.map(s => s.t).join('  '), x1: segs[segs.length - 1].x1 }];
     if (segs.length >= 2) {
-      if (last && last.type === 'table' && last.cols === segs.length && gap < medH * 1.2) last.rows.push(segs);
+      const sameCols = last && last.type === 'table' && last.cols === segs.length && last.rows[last.rows.length - 1].every((q, i) => q.x0 === null || Math.abs(q.x0 - segs[i].x0) < CW * 0.08);
+      if (last && last.type === 'table' && last.cols === segs.length && (gap < medH * 1.2 || (o.pt && sameCols && gap < medH * 2.4))) last.rows.push(segs); // PDF: hàng bảng có đệm rộng vẫn là một bảng nếu các cột thẳng hàng
       else blocks.push({ type: 'table', cols: segs.length, rows: [segs] });
       continue;
     }
@@ -180,16 +197,21 @@ function layoutToMd(lines, W, o) {
   // các đoạn (runs) cùng kiểu liền nhau gộp thành một cặp thẻ; khoảng trắng đứng NGOÀI thẻ
   const runsOf = s => {
     const rs = s.runs && s.runs.length ? s.runs : [{ t: s.t, b: s.b, i: s.i }], out = [];
-    for (const r of rs) { const k = out[out.length - 1]; if (k && k.b === !!r.b && k.i === !!r.i) k.t += r.t; else out.push({ t: r.t, b: !!r.b, i: !!r.i }); }
+    for (const r of rs) { const k = out[out.length - 1]; if (k && k.b === !!r.b && k.i === !!r.i && k.c === (r.c || '') && k.m === !!r.m) k.t += r.t; else out.push({ t: r.t, b: !!r.b, i: !!r.i, c: r.c || '', m: !!r.m }); }
     return out;
   };
-  const fmt = s => {
-    if (o.rich && o.boldCaps && isUpper(s.t) && s.t.length < 90) return `<b>${esc(s.t)}</b>`;
-    const rs = runsOf(s), all = rs.every(r => r.b) ;
-    return rs.map(r => {
+  const fmt = (s, fo = {}) => {
+    if (o.rich && o.boldCaps && isUpper(s.t) && s.t.length < 90 && !fo.noBold) return `<b>${esc(s.t)}</b>`;
+    return runsOf(s).map(r => {
       const lead = r.t.match(/^\s*/)[0], trail = r.t.match(/\s*$/)[0], core = r.t.trim(); if (!core) return r.t;
-      if (o.rich) { const t = esc(core); return lead + (r.b && r.i ? `<b><i>${t}</i></b>` : r.b ? `<b>${t}</b>` : r.i ? `<i>${t}</i>` : t) + trail; }
-      return lead + (r.b && r.i ? `***${core}***` : r.b ? `**${core}**` : r.i ? `*${core}*` : core) + trail;
+      const bold = r.b && !fo.noBold;
+      if (o.rich) {
+        let t = esc(core);
+        if (r.c) t = `<span data-c="${r.c}">${t}</span>`;
+        if (r.m) t = `<span data-f="m">${t}</span>`;
+        return lead + (bold && r.i ? `<b><i>${t}</i></b>` : bold ? `<b>${t}</b>` : r.i ? `<i>${t}</i>` : t) + trail;
+      }
+      return lead + (bold && r.i ? `***${core}***` : bold ? `**${core}**` : r.i ? `*${core}*` : core) + trail;
     }).join('');
   };
   const emitTable = t => {
@@ -207,7 +229,13 @@ function layoutToMd(lines, W, o) {
     return `<table data-plain="1" data-widths="${widths.join(',')}"><tbody>${rows}</tbody></table>`;
   };
   const emitPara = p => {
-    if (p.head) return '#'.repeat(p.head) + ' ' + p.lines.map(l => l.t).join(' ');
+    if (p.head) {
+      if (!o.rich) return '#'.repeat(p.head) + ' ' + p.lines.map(l => l.t).join(' ');
+      const hasFmt = p.lines.some(l => l.runs && l.runs.some(r => r.c || r.m));
+      if (!o.pt && !hasFmt && p.align === 'left') return '#'.repeat(p.head) + ' ' + p.lines.map(l => l.t).join(' ');
+      const sz = o.pt ? Math.round(median(p.lines.map(l => l.sz || 0).filter(Boolean)) * 2) / 2 : 0;
+      return `<h${p.head}${p.align !== 'left' ? ` align="${p.align}"` : ''}${sz ? ` data-sz="${sz}"` : ''}>${p.lines.map(l => fmt(l, { noBold: true })).join(' ')}</h${p.head}>`;
+    }
     let align = p.align;
     if (align === 'left' && p.lines.length >= 2) {
       const nl = p.lines.slice(0, -1);
@@ -218,8 +246,9 @@ function layoutToMd(lines, W, o) {
     if (brk) text = p.lines.map(fmt).join(o.rich ? '<br>' : '  \n');
     else text = p.lines.map(fmt).reduce((a, b) => /\p{Ll}-$/u.test(a) && /^\p{Ll}/u.test(b) ? a.slice(0, -1) + b : a + ' ' + b);
     const boldAny = p.lines.some(l => l.b || (l.runs && l.runs.some(r => r.b)));
-    if (o.rich && (align !== 'left' || p.indent || p.bullet || boldAny || /<b>|<i>/.test(text) || brk && p.lines.length > 1)) {
-      return `<p${align !== 'left' ? ` align="${align}"` : ''}${p.indent ? ' data-indent="1"' : ''}>${text}</p>`;
+    const psz = o.pt && o.body ? (() => { const v = median(p.lines.map(l => l.sz || 0).filter(Boolean)); return v && (v / o.body > 1.12 || v / o.body < 0.88) ? Math.round(v * 2) / 2 : 0; })() : 0;
+    if (o.rich && (align !== 'left' || p.indent || p.bullet || boldAny || psz || /<b>|<i>|<span/.test(text) || brk && p.lines.length > 1)) {
+      return `<p${align !== 'left' ? ` align="${align}"` : ''}${p.indent ? ' data-indent="1"' : ''}${psz ? ` data-sz="${psz}"` : ''}>${text}</p>`;
     }
     return text;
   };
@@ -230,7 +259,19 @@ function layoutToMd(lines, W, o) {
   const out = []; let para = null;
   const flush = () => { if (para) { out.push(emitPara(para)); para = null; } };
   const bulletRe = /^([-–•●▪+*]|\d{1,2}[.)]|[a-zđ][.)])\s/i;
+  const imgTag = (im, f) => `<img data-img="${im.id}" data-w="${Math.min(1, f).toFixed(3)}" alt="Hình">`;
+  const emitImgs = b => {
+    if (b.imgs.length === 1) {
+      const im = b.imgs[0], cx = (im.x0 + im.x1) / 2, ctr = (L + R) / 2; let al = 'left';
+      if (Math.abs(cx - ctr) < CW * 0.07) al = 'center'; else if (R - im.x1 < CW * 0.04 && im.x0 - L > CW * 0.3) al = 'right';
+      return `<p${al !== 'left' ? ` align="${al}"` : ''}>${imgTag(im, (im.x1 - im.x0) / CW)}</p>`;
+    }
+    const x0 = Math.min(...b.imgs.map(i => i.x0)), x1 = Math.max(...b.imgs.map(i => i.x1)), tot = Math.max(x1 - x0, 1);
+    return `<table data-plain="1" data-widths="${b.imgs.map(i => Math.max(8, Math.round((i.x1 - i.x0) / tot * 100))).join(',')}"><tbody><tr>${b.imgs.map(i => `<td align="center">${imgTag(i, 0.97)}</td>`).join('')}</tr></tbody></table>`;
+  };
   for (const b of blocks) {
+    if (b.type === 'img') { flush(); out.push(emitImgs(b)); continue; }
+    if (b.type === 'raw') { flush(); out.push(b.md); continue; }
     if (b.type === 'table') { flush(); out.push(emitTable(b)); continue; }
     const s = b.s, gl = s.x0 - L, gr = R - s.x1;
     let align = 'left';
@@ -239,7 +280,7 @@ function layoutToMd(lines, W, o) {
     const indent = align === 'left' && gl > CW * 0.025 && gl < CW * 0.25;
     const bullet = bulletRe.test(s.t);
     let head = 0;
-    if (o.body && s.sz && align === 'left') { const r = s.sz / o.body, allB = s.runs && s.runs.length && s.runs.reduce((a, x) => a + (x.b ? x.t.length : 0), 0) >= s.t.length * 0.75; if ((r >= 1.3 || (r >= 1.1 && allB && s.t.length < 90)) && s.t.length < 140) head = r >= 1.8 ? 1 : r >= 1.45 ? 2 : 3; }
+    if (o.body && s.sz && (align === 'left' || (o.pt && align === 'center'))) { const r = s.sz / o.body, allB = s.runs && s.runs.length && s.runs.reduce((a, x) => a + (x.b ? x.t.length : 0), 0) >= s.t.length * 0.75; if ((r >= 1.3 || (r >= 1.1 && allB && s.t.length < 90)) && s.t.length < 140) head = r >= 1.8 ? 1 : r >= 1.45 ? 2 : 3; }
     const pl = para && para.lines[para.lines.length - 1];
     let join = false;
     if (para && head && para.head === head && b.gap < medH * 0.6) join = true;
@@ -509,10 +550,10 @@ function tableGrid(t) {
   return { cells, nc, nr: trs.length };
 }
 const wideCols = doc => Math.max(0, ...[...doc.querySelectorAll('table:not([data-plain])')].map(t => tableGrid(t).nc));
-function runsFromEl(el, sz, bold) {
+function runsFromEl(el, sz, bold, font) {
   const out = [];
   const walk = (n, st) => n.childNodes.forEach(c => {
-    if (c.nodeType === 3) { const t = c.textContent.replace(/\s+/g, ' '); if (t.trim() || t === ' ') out.push(new docx.TextRun({ text: t, font: 'Times New Roman', size: sz, bold: st.b, italics: st.i, highlight: st.hl ? 'yellow' : undefined })); }
+    if (c.nodeType === 3) { const t = c.textContent.replace(/\s+/g, ' '); if (t.trim() || t === ' ') out.push(new docx.TextRun({ text: t, font: font || 'Times New Roman', size: sz, bold: st.b, italics: st.i, highlight: st.hl ? 'yellow' : undefined })); }
     else if (c.nodeType === 1) walk(c, { b: st.b || /^(B|STRONG)$/.test(c.tagName), i: st.i || /^(I|EM)$/.test(c.tagName), hl: st.hl || c.tagName === 'MARK' });
   });
   walk(el, { b: bold }); return out;
@@ -534,7 +575,7 @@ function tableDocx(t, o = {}) {
       children: cs.map(c => {
         const th = c.el.tagName === 'TH', al = c.el.getAttribute('align') || (th ? 'center' : '');
         const w = tw.slice(c.c, c.c + c.cs).reduce((a, b) => a + b, 0);
-        const paras = c.el.innerHTML.split(/<br\s*\/?>/i).map(hh => { const d = document.createElement('div'); d.innerHTML = hh; return new D.Paragraph({ alignment: AL[al], spacing: { before: 0, after: 0 }, children: runsFromEl(d, sz, th) }); });
+        const paras = c.el.innerHTML.split(/<br\s*\/?>/i).map(hh => { const d = document.createElement('div'); d.innerHTML = hh; return new D.Paragraph({ alignment: AL[al], spacing: { before: 0, after: 0 }, children: runsFromEl(d, sz, th, o.font) }); });
         return new D.TableCell({
           columnSpan: c.cs > 1 ? c.cs : undefined, rowSpan: c.rs > 1 ? c.rs : undefined, width: { size: w, type: D.WidthType.DXA },
           verticalAlign: D.VerticalAlign.CENTER, shading: th ? { type: D.ShadingType.CLEAR, fill: 'EDEDED' } : undefined,
@@ -609,6 +650,40 @@ async function canvasPic(cv, maxDim = 1400, q = 0.72) {
 /* Chỉ dùng AI để đọc cả ảnh khi: chọn chế độ "AI đọc toàn bộ" hoặc tài liệu viết tay (Tesseract không đọc được). Mặc định: Tesseract đọc, AI chỉ sửa. */
 const useAiOcr = opts => opts.engine !== 'tess' && (opts.aiMode === 'full' || opts.kind === 'free');
 
+/* Hình/biểu đồ/ảnh chụp trong TRANG QUÉT: ô lưới 12px "hoạt động" nếu có nhiều màu hoặc nhiều cạnh nét (bóng đổ mịn, nền giấy thì không);
+   gom thành mảng; mảng nào ít được chữ OCR phủ lên (≤12% diện tích) và đủ lớn thì là hình. Chữ do OCR đọc ra bên trong hình (nhãn biểu đồ) bị bỏ. */
+async function findFigures(src, paras, tables) {
+  const w = src.width, h = src.height, C = 12, gw = Math.ceil(w / C), gh = Math.ceil(h / C);
+  const d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, act = new Uint8Array(gw * gh);
+  for (let cy = 0; cy < gh; cy++) for (let cx = 0; cx < gw; cx++) {
+    let col = 0, edge = 0, n = 0; const x0 = cx * C, y0 = cy * C, x1 = Math.min(w - 1, x0 + C), y1 = Math.min(h - 1, y0 + C);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = (y * w + x) * 4, r = d[i], g = d[i + 1], b = d[i + 2]; n++;
+      if (Math.max(r, g, b) - Math.min(r, g, b) > 45) col++;
+      const j = i + 4, k = i + w * 4; if (x + 1 < w && y + 1 < h && Math.abs(r - d[j]) + Math.abs(g - d[j + 1]) + Math.abs(b - d[j + 2]) + Math.abs(r - d[k]) + Math.abs(g - d[k + 1]) + Math.abs(b - d[k + 2]) > 130) edge++;
+    }
+    act[cy * gw + cx] = col > n * 0.3 || edge > n * 0.1 ? 1 : 0;
+  }
+  const words = []; paras.forEach(p => (p.lines || []).forEach(l => (l.words || []).forEach(wd => { if (wd.confidence >= 50 && (wd.text || '').replace(/[^\p{L}\p{N}]/gu, '').length >= 2) words.push(wd.bbox); })));
+  const lab = new Int32Array(gw * gh), out = []; let n = 0;
+  for (let s0 = 0; s0 < act.length; s0++) {
+    if (!act[s0] || lab[s0]) continue;
+    n++; const st = [s0]; lab[s0] = n; let a0 = gw, a1 = 0, b0 = gh, b1 = 0, cells = 0;
+    while (st.length) {
+      const c = st.pop(), cx = c % gw, cy = (c / gw) | 0; cells++;
+      if (cx < a0) a0 = cx; if (cx > a1) a1 = cx; if (cy < b0) b0 = cy; if (cy > b1) b1 = cy;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue; const k = ny * gw + nx; if (act[k] && !lab[k]) { lab[k] = n; st.push(k); } }
+    }
+    const x0 = a0 * C, y0 = b0 * C, x1 = Math.min(w, (a1 + 1) * C), y1 = Math.min(h, (b1 + 1) * C), bw = x1 - x0, bh = y1 - y0, area = bw * bh;
+    if (bw < 90 || bh < 70 || area < w * h * 0.02 || cells * C * C < area * 0.3) continue;
+    if (bw > w * 0.92 && bh > h * 0.85) continue;                                  // cả trang (nền, viền): không phải hình
+    let tcov = 0; for (const bb of words) { const ox = Math.min(bb.x1, x1) - Math.max(bb.x0, x0), oy = Math.min(bb.y1, y1) - Math.max(bb.y0, y0); if (ox > 0 && oy > 0) tcov += ox * oy; }
+    if (tcov > area * 0.12) continue;                                               // chủ yếu là chữ
+    if ((tables || []).some(t => Math.min(t.x1, x1) - Math.max(t.x0, x0) > 0.5 * bw && Math.min(t.y1, y1) - Math.max(t.y0, y0) > 0.5 * bh)) continue;
+    out.push({ x0, y0, x1, y1 });
+  }
+  return out.sort((a, b) => a.y0 - b.y0);
+}
 async function ocrCanvas(cv, opts) {
   if (useAiOcr(opts)) return aiOcr(cv, opts);
   const tables = opts.tables ? TBL.detect(cv) : []; // dò khung bảng trên ảnh gốc (trước khi nhị phân hoá)
@@ -633,13 +708,25 @@ async function ocrCanvas(cv, opts) {
   const paras = opts.clean && (data.blocks || []).length ? data.blocks.filter(b => !junkBlock(b)).flatMap(b => b.paragraphs || []) : allParas;
   if (gray && opts.lang && /vie/.test(opts.lang)) await rereadBigLines(worker, paras, gray);
   if (gray) detectBullets(paras, gray);
-  annotateWords(paras, gray || cv); if (gray) gray.width = gray.height = 0;
+  annotateWords(paras, gray || cv);
   let lines = ocrLines(paras, opts.clean);
   if (opts.clean) { // van an toàn: nếu lọc làm mất >15% chữ so với không lọc thì coi là lọc quá tay → giữ bản không lọc
     const cnt = ls => ls.reduce((a, l) => a + l.segs.reduce((b, sg) => b + sg.t.replace(/[^\p{L}\p{N}]/gu, '').length, 0), 0);
     const base = ocrLines(allParas, false);
     if (cnt(lines) < cnt(base) * 0.85) lines = base;
   }
+  let figCount = 0;
+  if (opts.keepImg) {
+    try {
+      const figs = await findFigures(gray || cv, paras, tables);
+      if (figs.length) {
+        const keep = lines.filter(l => !figs.some(f => { const cy = (l.y0 + l.y1) / 2, cx = (Math.min(...l.segs.map(q => q.x0)) + Math.max(...l.segs.map(q => q.x1))) / 2; return cy >= f.y0 && cy <= f.y1 && cx >= f.x0 && cx <= f.x1; }));
+        lines = keep;
+        for (const f of figs) { const c = await cropImg(gray || cv, 1, f); if (!c) continue; const id = newImgId(); IMGS.set(id, c); lines.push({ y0: f.y0, y1: f.y1, segs: [], img: { id, x0: f.x0, x1: f.x1, w: c.w, h: c.h } }); figCount++; }
+      }
+    } catch (e) { console.warn('dò hình:', e.message); }
+  }
+  if (gray) gray.width = gray.height = 0;
   const lo = { rich: opts.layout, keepBr: opts.keepBr, boldCaps: true, body: median(lines.map(l => median(l.segs.map(sg => sg.sz || 0).filter(Boolean)) || 0).filter(Boolean)) };
   const lay = ls => ls.length ? layoutToMd(ls, cv.width, lo) : '';
   let md;
@@ -661,19 +748,75 @@ async function ocrCanvas(cv, opts) {
 
 /* ================= PDF ================= */
 /* ===== PDF có lớp chữ → dòng có toạ độ, đậm/nghiêng (từ tên font) ===== */
-async function pdfPageLines(page, tc) {
+const famOf = nm => /mono|courier|consolas|menlo|lucida console/i.test(nm) ? 'mono' : /calibri/i.test(nm) ? 'Calibri' : /verdana/i.test(nm) ? 'Verdana' : /tahoma/i.test(nm) ? 'Tahoma' : /segoe/i.test(nm) ? 'Segoe UI' : /arial|helvet|liberation ?sans|dejavu ?sans|open ?sans|roboto|noto ?sans|sans|nimbus ?sans|gothic/i.test(nm) ? 'Arial' : /times|serif|georgia|garamond|cambria|palatino|minion|roman|nimbus ?rom|book/i.test(nm) ? 'Times New Roman' : '';
+const hex2 = v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+/* màu chữ: lấy mẫu từ trang đã dựng — điểm mực (tối hơn nền) đậm nhất; chỉ trả về nếu khác đen đáng kể */
+function inkColor(pg, x0, y0, x1, y1) {
+  const { data, w, h } = pg; x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(w, Math.ceil(x1)); y1 = Math.min(h, Math.ceil(y1));
+  if (x1 - x0 < 2 || y1 - y0 < 2) return '';
+  const lum = [], px = []; let bg = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * w + x) * 4, l = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114; lum.push(l); px.push(i); if (l > bg) bg = l; }
+  const idx = lum.map((l, k) => k).filter(k => lum[k] < bg - 90).sort((p, q) => lum[p] - lum[q]);
+  if (idx.length < 6) return '';
+  const take = idx.slice(0, Math.max(4, Math.round(idx.length * 0.3))); let r = 0, g = 0, b = 0;
+  for (const k of take) { r += data[px[k]]; g += data[px[k] + 1]; b += data[px[k] + 2]; } r /= take.length; g /= take.length; b /= take.length;
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b), l = r * 0.299 + g * 0.587 + b * 0.114;
+  if (chroma < 55 && l < 85) return '';             // đen/xám đậm: màu mặc định
+  if (chroma < 55) return hex2(l) + hex2(l) + hex2(l); // xám nhạt
+  return hex2(r) + hex2(g) + hex2(b);
+}
+/* vật tròn nhỏ ngay trước đầu dòng (dấu đầu dòng vẽ bằng đồ hoạ, không có trong lớp chữ) */
+function bulletBefore(pg, x, ytop, ybot, lh) {
+  const { data, w, h } = pg, rx0 = Math.max(0, Math.floor(x - lh * 3.2)), rx1 = Math.floor(x - lh * 0.2), ry0 = Math.max(0, Math.floor(ytop)), ry1 = Math.min(h, Math.ceil(ybot)), W = rx1 - rx0, H = ry1 - ry0;
+  if (W < lh * 0.5 || H < 6) return false;
+  let mn = 255, mx = 0; const g = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) { const i = ((ry0 + y) * w + rx0 + xx) * 4, v = (data[i] * 77 + data[i + 1] * 151 + data[i + 2] * 28) >> 8; g[y * W + xx] = v; if (v < mn) mn = v; if (v > mx) mx = v; }
+  if (mx - mn < 60) return false;
+  const thr = (mn + mx) / 2; let x0 = W, x1 = -1, y0 = H, y1 = -1, cnt = 0;
+  for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) if (g[y * W + xx] < thr) { cnt++; if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1, cy = (y0 + y1) / 2;
+  return cnt >= lh * lh * 0.02 && cnt <= lh * lh * 0.6 && bw >= lh * 0.12 && bw <= lh * 0.75 && bh >= lh * 0.12 && bh <= lh * 0.75 && cy >= H * 0.3 && cy <= H * 0.9 && cnt >= bw * bh * 0.45 && bw / bh >= 0.5 && bw / bh <= 2.2 && x0 > 0 && y0 > 0 && x1 < W - 1 && y1 < H - 1;
+}
+/* pdf.js gộp cả dòng thành một mục chữ nên chữ màu giữa dòng bị lẫn: tách mục theo TỪ (dò khoảng trống mực trên ảnh trang), lấy màu từng từ;
+   chỉ tách khi số từ dò được khớp số từ của chuỗi và có ít nhất hai màu khác nhau. */
+function splitByColor(pg, it, sc, base) {
+  const toks = it.s.trim().split(/\s+/);
+  if (toks.length < 2 || it.s.length > 400) return null;
+  const x0 = Math.max(0, Math.floor(it.x * sc)), x1 = Math.min(pg.w, Math.ceil((it.x + it.w) * sc)), y0 = Math.max(0, Math.floor((base - it.sz * 0.8) * sc)), y1 = Math.min(pg.h, Math.ceil((base + it.sz * 0.22) * sc));
+  if (x1 - x0 < 8 || y1 - y0 < 4) return null;
+  const { data, w } = pg, ink = new Uint8Array(x1 - x0);
+  for (let x = x0; x < x1; x++) for (let y = y0; y < y1; y++) { const i = (y * w + x) * 4; if (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114 < 170) { ink[x - x0] = 1; break; } }
+  const gapMin = Math.max(2, Math.round(it.sz * sc * 0.17)), words = []; let cur = null, gap = 0;
+  for (let k = 0; k < ink.length; k++) { if (ink[k]) { if (cur && gap >= gapMin) { words.push(cur); cur = null; } if (!cur) cur = { a: k, b: k }; cur.b = k; gap = 0; } else gap++; }
+  if (cur) words.push(cur);
+  if (words.length !== toks.length) return null;
+  const cols = words.map(wd => inkColor(pg, x0 + wd.a - 1, y0, x0 + wd.b + 2, y1));
+  if (cols.every(c => c === cols[0])) return { common: cols[0] };
+  const out = []; let k = 0;
+  while (k < words.length) { let j = k; while (j + 1 < words.length && cols[j + 1] === cols[k]) j++; out.push({ s: toks.slice(k, j + 1).join(' '), x: (x0 + words[k].a) / sc, w: (words[j].b - words[k].a + 1) / sc, c: cols[k] }); k = j + 1; }
+  return { parts: out };
+}
+async function pdfPageLines(page, tc, pg, skip) {
   try { await page.getOperatorList(); } catch { /* không bắt buộc */ }
-  const [vx0, vy0, vx1, vy1] = page.view, W = vx1 - vx0, H = vy1 - vy0, cache = {};
+  const [vx0, vy0, vx1, vy1] = page.view, W = vx1 - vx0, H = vy1 - vy0, cache = {}, sc = pg ? pg.sc : 1;
   const fstyle = fn => {
     if (fn in cache) return cache[fn];
-    let r = { b: false, i: false };
-    try { const nm = page.commonObjs.get(fn)?.name || ''; r = { b: /bold|black|heavy|semibold/i.test(nm), i: /italic|oblique/i.test(nm) }; } catch { }
+    let r = { b: false, i: false, fam: '' };
+    try { const nm = page.commonObjs.get(fn)?.name || ''; r = { b: /bold|black|heavy|semibold/i.test(nm), i: /italic|oblique/i.test(nm), fam: famOf(nm) }; } catch { }
     return cache[fn] = r;
   };
-  const its = tc.items.filter(i => i.str && i.str.trim()).map(i => {
+  const BUL = /[•●▪■‣⁃]/g, famN = {};
+  const its = tc.items.filter(i => i.str && i.str.trim()).flatMap(i => {
     const sz = Math.hypot(i.transform[0], i.transform[1]) || i.height || 10, st = fstyle(i.fontName);
-    return { s: i.str, x: i.transform[4] - vx0, base: H - (i.transform[5] - vy0), w: i.width, sz, b: st.b, i: st.i };
-  });
+    const x = i.transform[4] - vx0, base = H - (i.transform[5] - vy0), str = i.str.replace(BUL, '•');
+    if (st.fam) famN[st.fam] = (famN[st.fam] || 0) + str.length;
+    const it0 = { s: str, x, base, w: i.width, sz, b: st.b, i: st.i, m: st.fam === 'mono', c: '' };
+    if (!pg) return [it0];
+    const sp = splitByColor(pg, it0, sc, base);
+    if (sp && sp.parts) return sp.parts.map(q => ({ ...it0, s: q.s, x: q.x, w: q.w, c: q.c }));
+    it0.c = sp ? sp.common : inkColor(pg, x * sc, (base - sz * 0.75) * sc, (x + i.width) * sc, (base + sz * 0.1) * sc);
+    return [it0];
+  }).filter(i => !(skip && skip(i)));
   its.sort((a, b) => a.base - b.base || a.x - b.x);
   const groups = [];
   for (const it of its) {
@@ -688,21 +831,25 @@ async function pdfPageLines(page, tc) {
     for (const it of g.items) {
       const gap = end === null ? 0 : it.x - end;
       if (cur && gap > Math.max(it.sz * 3, W * 0.04)) { segs.push(cur); cur = null; }
-      if (!cur) cur = { t: '', x0: it.x, x1: it.x, bc: 0, ic: 0, n: 0, sz: 0 };
-      else if (gap > it.sz * 0.2 && !/\s$/.test(cur.t) && !/^\s/.test(it.s)) cur.t += ' ';
+      let sp = '';
+      if (!cur) cur = { t: '', x0: it.x, x1: it.x, bc: 0, ic: 0, n: 0, sz: 0, runs: [] };
+      else if (gap > it.sz * 0.2 && !/\s$/.test(cur.t) && !/^\s/.test(it.s)) { cur.t += ' '; sp = ' '; }
       cur.t += it.s; cur.x1 = it.x + it.w; end = cur.x1;
+      cur.runs.push({ t: sp + it.s, b: it.b, i: it.i, c: it.c, m: it.m });
       const n = it.s.length; cur.n += n; cur.bc += it.b ? n : 0; cur.ic += it.i ? n : 0; cur.sz += it.sz * n;
     }
     segs.push(cur);
     segs.forEach(s => {
       s.t = s.t.trim(); s.b = s.bc / s.n > 0.6; s.i = s.ic / s.n > 0.6; s.sz = s.sz / s.n;
+      if (s.runs.length) { s.runs[0].t = s.runs[0].t.replace(/^\s+/, ''); s.runs[s.runs.length - 1].t = s.runs[s.runs.length - 1].t.replace(/\s+$/, ''); }
       const k = Math.round(s.sz); hist[k] = (hist[k] || 0) + s.t.length;
     });
-    const sz = Math.max(...segs.map(s => s.sz));
+    const sz = Math.max(...segs.map(s => s.sz)), f0 = segs[0];
+    if (pg && f0 && f0.t && !/^[•●○▪■\d]/.test(f0.t) && bulletBefore(pg, f0.x0 * sc, (g.base - sz * 0.85) * sc, (g.base + sz * 0.25) * sc, sz * sc)) { f0.t = '• ' + f0.t; f0.runs.unshift({ t: '• ', b: false, i: false, c: '', m: false }); }
     lines.push({ y0: g.base - sz * 0.85, y1: g.base + sz * 0.25, segs: segs.filter(s => s.t) });
   }
-  const top = Object.entries(hist).sort((a, b) => b[1] - a[1])[0];
-  return { lines: lines.filter(l => l.segs.length), body: top ? +top[0] : 10, W };
+  const top = Object.entries(hist).sort((a, b) => b[1] - a[1])[0], fam = Object.entries(famN).filter(([k]) => k !== 'mono').sort((a, b) => b[1] - a[1])[0];
+  return { lines: lines.filter(l => l.segs.length), body: top ? +top[0] : 10, W, H, items: its, fam: fam ? fam[0] : '' };
 }
 
 /* ================= Kiểm tra âm tiết tiếng Việt (vi-syllables.js + vi-data.js) ================= */
@@ -751,10 +898,64 @@ function viMark(root) { // tô sáng trong Xem trước: âm tiết lạ (vàng)
     node.replaceWith(f);
   }
 }
+/* ================= Hình trong PDF → Word/HTML ================= */
+const IMGS = new Map(); // id -> { bytes, mime, w, h, url }  (hình cắt từ trang PDF; md chỉ giữ thẻ <img data-img="id">)
+const newImgId = () => 'i' + Math.random().toString(36).slice(2, 9);
+const imgUrl = e => e.url || (e.url = URL.createObjectURL(new Blob([e.bytes], { type: e.mime })));
+function imgDataUrl(e) { let b = ''; for (let i = 0; i < e.bytes.length; i += 8192) b += String.fromCharCode(...e.bytes.subarray(i, i + 8192)); return `data:${e.mime};base64,` + btoa(b); }
+function resolveImgs(root) { root.querySelectorAll('img[data-img]').forEach(im => { const e = IMGS.get(im.getAttribute('data-img')); if (e) im.src = imgUrl(e); }); }
+
+/* Vị trí các hình trên trang (điểm, gốc trên-trái): theo dõi ma trận biến đổi trong danh sách lệnh của pdf.js */
+async function pdfImageBoxes(page, vp) {
+  const OPS = pdfjsLib.OPS; let ol; try { ol = await page.getOperatorList(); } catch { return []; }
+  const mul = (A, B) => [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
+  const imgOps = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageXObjectRepeat, OPS.paintJpegXObject].filter(x => x !== undefined));
+  let ctm = [1, 0, 0, 1, 0, 0]; const stack = [], boxes = [];
+  ol.fnArray.forEach((fn, i) => {
+    const a = ol.argsArray[i];
+    if (fn === OPS.save) stack.push(ctm);
+    else if (fn === OPS.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+    else if (fn === OPS.transform) ctm = mul(ctm, a);
+    else if (fn === OPS.paintFormXObjectBegin) { stack.push(ctm); if (a && a[0]) ctm = mul(ctm, a[0]); }
+    else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+    else if (imgOps.has(fn)) {
+      const pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => vp.convertToViewportPoint(ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]));
+      boxes.push({ x0: Math.min(...pts.map(q => q[0])), x1: Math.max(...pts.map(q => q[0])), y0: Math.min(...pts.map(q => q[1])), y1: Math.max(...pts.map(q => q[1])) });
+    }
+  });
+  const W = vp.width, H = vp.height, out = [];
+  for (const b of boxes) {
+    const w = b.x1 - b.x0, h = b.y1 - b.y0;
+    if (w < 22 || h < 22 || w * h < W * H * 0.004) continue;            // biểu tượng nhỏ, đường kẻ
+    if (w * h > W * H * 0.8) continue;                                    // ảnh phủ cả trang (bản scan): để OCR xử lý
+    if (out.some(o => Math.abs(o.x0 - b.x0) < 3 && Math.abs(o.y0 - b.y0) < 3 && Math.abs(o.x1 - b.x1) < 3 && Math.abs(o.y1 - b.y1) < 3)) continue;
+    out.push(b);
+  }
+  return out.sort((p, q) => p.y0 - q.y0 || p.x0 - q.x0);
+}
+async function cropImg(cv, sc, b) { // cắt từ trang đã dựng: giữ đúng hiển thị (mặt nạ, xoay, cắt xén)
+  const x0 = Math.max(0, Math.round(b.x0 * sc)), y0 = Math.max(0, Math.round(b.y0 * sc)), w = Math.min(cv.width - x0, Math.round((b.x1 - b.x0) * sc)), h = Math.min(cv.height - y0, Math.round((b.y1 - b.y0) * sc));
+  if (w < 8 || h < 8) return null;
+  const c = el('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(cv, x0, y0, w, h, 0, 0, w, h);
+  const jpg = w * h > 250000, blob = await new Promise(r => c.toBlob(r, jpg ? 'image/jpeg' : 'image/png', 0.92)); c.width = c.height = 0;
+  return blob ? { bytes: new Uint8Array(await blob.arrayBuffer()), mime: jpg ? 'image/jpeg' : 'image/png', w, h } : null;
+}
+async function pdfRenderPage(page) { // dựng trang một lần để lấy hình, bảng, màu chữ, dấu đầu dòng
+  const vp = page.getViewport({ scale: 1 }), sc = Math.min(3, Math.max(1.5, 1500 / vp.width)), vps = page.getViewport({ scale: sc }), cv = el('canvas'); cv.width = Math.round(vps.width); cv.height = Math.round(vps.height);
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+  await page.render({ canvasContext: g, viewport: vps }).promise;
+  return { cv, sc, w: cv.width, h: cv.height, data: g.getImageData(0, 0, cv.width, cv.height).data };
+}
+async function pdfPageImages(page, pg) { // → [{y0,y1,img:{id,x0,x1,w,h}}] để chèn vào dòng của trang
+  const vp = page.getViewport({ scale: 1 }), boxes = await pdfImageBoxes(page, vp), out = [];
+  for (const b of boxes) { const c = await cropImg(pg.cv, pg.sc, b); if (!c) continue; const id = newImgId(); IMGS.set(id, c); out.push({ y0: b.y0, y1: b.y1, img: { id, x0: b.x0, x1: b.x1, w: c.w, h: c.h } }); }
+  return out;
+}
+
 async function convertPdf(file, ctx) {
   const { opts, progress } = ctx;
   const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-  const parts = [], pagePics = {}, ocrList = [], badLayer = []; let ocrPages = 0, confSum = 0, confN = 0, lowPages = [], nTables = 0;
+  const parts = [], pagePics = {}, ocrList = [], badLayer = [], famVotes = {}, metaTop = [], metaBot = [], metaL = [], metaR = [], metaBody = []; let metaPage = null; let ocrPages = 0, confSum = 0, confN = 0, lowPages = [], nTables = 0;
   for (let n = 1; n <= pdf.numPages; n++) {
     const base = (n - 1) / pdf.numPages, span = 1 / pdf.numPages;
     progress(base, `Trang ${n}/${pdf.numPages}`);
@@ -762,8 +963,23 @@ async function convertPdf(file, ctx) {
     let md = '';
     if (opts.ocrMode !== 'force') {
       const tc = await page.getTextContent();
-      const pl = await pdfPageLines(page, tc);
-      md = layoutToMd(pl.lines, pl.W, { rich: opts.layout, keepBr: opts.keepBr, body: pl.body });
+      let pg = null, tbls = [];
+      if (opts.keepImg) { try { pg = await pdfRenderPage(page); if (opts.tables) tbls = TBL.detect(pg.cv).filter(t => t.nr >= 2 && t.nc >= 2); } catch (e) { console.warn('dựng trang PDF:', e.message); pg = null; } }
+      const inTbl = i => pg && tbls.some(t => { const cx = i.x * pg.sc + i.w * pg.sc / 2, cy = (i.base - i.sz * 0.3) * pg.sc; return cx >= t.x0 - 2 && cx <= t.x1 + 2 && cy >= t.y0 - 2 && cy <= t.y1 + 2; });
+      const pl = await pdfPageLines(page, tc, pg, tbls.length ? inTbl : null);
+      if (pg) {
+        try { pl.lines.push(...await pdfPageImages(page, pg)); } catch (e) { console.warn('hình PDF:', e.message); }
+        for (const t of tbls) { // bảng có đường kẻ: dựng từ lưới, điền chữ của lớp chữ vào từng ô
+          const all = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ s: i.str, x: (i.transform[4] - page.view[0]) * pg.sc, y: (page.view[3] - i.transform[5]) * pg.sc, w: i.width * pg.sc })).filter(i => i.x + i.w / 2 >= t.x0 - 2 && i.x + i.w / 2 <= t.x1 + 2 && i.y >= t.y0 - 2 && i.y <= t.y1 + 6);
+          const texts = t.cells.map(c => { const mine = all.filter(i => i.x + i.w / 2 >= c.x0 && i.x + i.w / 2 <= c.x1 && i.y > c.y0 && i.y <= c.y1 + 4).sort((p, q) => Math.abs(p.y - q.y) > 4 ? p.y - q.y : p.x - q.x); return mine.map(i => i.s.trim()).join(' ').replace(/\s+/g, ' '); });
+          pl.lines.push({ y0: t.y0 / pg.sc, y1: t.y1 / pg.sc, raw: gridToMd(t, texts) });
+        }
+        pg.cv.width = pg.cv.height = 0;
+      }
+      if (pl.fam) famVotes[pl.fam] = (famVotes[pl.fam] || 0) + 1;
+      if (pl.lines.length) { const tx = pl.lines.filter(l => l.segs); if (tx.length) { metaTop.push(Math.min(...tx.map(l => l.y0))); metaBot.push(pl.H - Math.max(...tx.map(l => l.y1))); const xs0 = tx.flatMap(l => l.segs.map(q => q.x0)).sort((a, b) => a - b); metaL.push(xs0[Math.floor(xs0.length * 0.1)]); const xs1 = tx.flatMap(l => l.segs.map(q => q.x1)).sort((a, b) => a - b); metaR.push(pl.W - xs1[Math.floor(xs1.length * 0.95)]); } }
+      metaBody.push(pl.body); metaPage = { w: pl.W, h: pl.H };
+      md = layoutToMd(pl.lines, pl.W, { rich: opts.layout, keepBr: opts.keepBr, body: pl.body, pt: true });
     }
     let hasText = md.replace(/<[^>]+>|\s|[#\-]/g, '').length >= 25;
     if (hasText && opts.ocrMode === 'auto' && viReady()) { const q = VI.validRatio(mdPlainText(md)); if (q.total >= 20 && q.ratio < 0.85) { hasText = false; badLayer.push(n); } } // lớp chữ của PDF hỏng mã hoá → OCR lại
@@ -794,7 +1010,9 @@ async function convertPdf(file, ctx) {
   const body = text.replace(/<!--.*?-->/g, '').trim();
   if (nTables) info += ` · ${nTables} bảng`;
   if (badLayer.length) info += ` · trang ${badLayer.join(', ')} lỗi mã hoá chữ → đã OCR lại`;
-  return { pagePics, ocrPages: ocrList, md: text, info, warn: body ? warn : 'Không trích được chữ nào. Thử chế độ "Luôn OCR mọi trang".' };
+  const mdn = a => { const v = a.filter(x => isFinite(x)).sort((p, q) => p - q); return v.length ? v[v.length >> 1] : 0; }, famTop = Object.entries(famVotes).sort((a, b) => b[1] - a[1])[0];
+  const meta = opts.keepImg && metaPage && metaBody.length ? { w: metaPage.w, h: metaPage.h, font: famTop ? famTop[0] : '', size: mdn(metaBody), mt: Math.max(20, mdn(metaTop) - 4), mb: Math.max(36, Math.min(72, mdn(metaTop) - 4)), ml: Math.max(20, mdn(metaL) - 2), mr: Math.max(20, mdn(metaR) - 2) } : null;
+  return { pagePics, ocrPages: ocrList, md: text, info, meta, warn: body ? warn : 'Không trích được chữ nào. Thử chế độ "Luôn OCR mọi trang".' };
 }
 
 /* ================= Ảnh ================= */
@@ -1128,6 +1346,7 @@ pre,code{background:#f4f4f4;font-family:Consolas,monospace}pre{padding:10px;over
 function htmlString(md, title) {
   const doc = mdToDom(md);
   doc.querySelectorAll('span.math[data-tex]').forEach(sp => { const e = MATH.get(mathKey(sp)); if (e && e.svg) sp.innerHTML = e.svg; });
+  doc.querySelectorAll('img[data-img]').forEach(im => { const e = IMGS.get(im.getAttribute('data-img')); if (e) { im.src = imgDataUrl(e); im.setAttribute('style', `max-width:${Math.round((parseFloat(im.getAttribute('data-w')) || 1) * 100)}%;height:auto`); } });
   return `<!doctype html>\n<html lang="vi"><head><meta charset="utf-8"><title>${title.replace(/</g, '&lt;')}</title><style>${HTML_CSS}</style></head><body>\n${doc.body.innerHTML}\n</body></html>`;
 }
 function domToText(root) {
@@ -1158,13 +1377,16 @@ function picParas(pics) {
     return new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: [new D.ImageRun({ data: p.data, transformation: { width: Math.round(p.w * k), height: Math.round(p.h * k) }, type: 'jpg' })] });
   })];
 }
-function buildDocx(md, pics) {
+function buildDocx(md, pics, meta) {
   const D = docx, doc = mdToDom(md);
-  const LAND = wideCols(doc) >= 9, TEXTW = LAND ? 15704 : 9355;
-  const FONT = 'Times New Roman', numConfigs = []; let olCount = 0;
+  const PM = meta && meta.w && meta.h ? meta : null; // thông tin trang của PDF gốc: cỡ giấy, lề, phông, cỡ chữ
+  const pgW = PM ? Math.round(Math.min(PM.w, PM.h) * 20) : 11906, pgH = PM ? Math.round(Math.max(PM.w, PM.h) * 20) : 16838, pgLand = PM ? PM.w > PM.h : false;
+  const mL = PM ? Math.round(PM.ml * 20) : 1701, mR = PM ? Math.round(PM.mr * 20) : 850, mT = PM ? Math.round(PM.mt * 20) : 1134, mB = PM ? Math.round(PM.mb * 20) : 1134;
+  const LAND = PM ? false : wideCols(doc) >= 9, TEXTW = PM ? Math.max(3000, (pgLand ? pgH : pgW) - mL - mR) : (LAND ? 15704 : 9355);
+  const FONT = (PM && PM.font) || 'Times New Roman', BODY_PT = PM && PM.size ? PM.size : 13, numConfigs = []; let olCount = 0;
   const run = (text, st) => new D.TextRun({
-    text, bold: st.b, italics: st.i, strike: st.s, font: st.code ? 'Consolas' : undefined,
-    color: st.link ? '0563C1' : undefined, underline: st.link ? {} : undefined, highlight: st.hl ? 'yellow' : undefined,
+    text, bold: st.b, italics: st.i, strike: st.s, font: st.code || st.mono ? 'Consolas' : undefined, size: st.sz ? Math.round(st.sz * 2) : undefined,
+    color: st.link ? '0563C1' : (st.color || undefined), underline: st.link ? {} : undefined, highlight: st.hl ? 'yellow' : undefined,
     shading: st.code ? { type: D.ShadingType.CLEAR, fill: 'EEEEEE' } : undefined,
   });
   const inline = (node, st = {}) => {
@@ -1175,7 +1397,9 @@ function buildDocx(md, pics) {
         const tag = c.tagName;
         if (tag === 'BR') out.push(new D.TextRun({ break: 1 }));
         else if (tag === 'SPAN' && c.classList.contains('math')) { const mr = mathRun(c); out.push(mr || run(c.textContent, st)); }
-        else if (tag === 'IMG' || tag === 'UL' || tag === 'OL' || tag === 'TABLE') { /* bỏ */ }
+        else if (tag === 'SPAN' && (c.hasAttribute('data-c') || c.hasAttribute('data-f'))) out.push(...inline(c, { ...st, color: c.getAttribute('data-c') || st.color, mono: st.mono || c.getAttribute('data-f') === 'm' }));
+        else if (tag === 'IMG') { const e = IMGS.get(c.getAttribute('data-img') || ''); if (e) { const base = st.imgW || TEXTW / 15, wpx = Math.max(8, Math.round(Math.min(1, parseFloat(c.getAttribute('data-w')) || 1) * base)); out.push(new D.ImageRun({ data: e.bytes, transformation: { width: wpx, height: Math.max(8, Math.round(wpx * e.h / e.w)) }, type: e.mime === 'image/png' ? 'png' : 'jpg' })); } }
+        else if (tag === 'UL' || tag === 'OL' || tag === 'TABLE') { /* bỏ */ }
         else if (tag === 'A') {
           const kids = inline(c, { ...st, link: true }), href = c.getAttribute('href') || '';
           if (/^(https?:|mailto:)/i.test(href) && kids.length) out.push(new D.ExternalHyperlink({ children: kids, link: href }));
@@ -1191,7 +1415,7 @@ function buildDocx(md, pics) {
   const trimRuns = r => r; // giữ nguyên
   const ALIGN = { left: D.AlignmentType.LEFT, center: D.AlignmentType.CENTER, right: D.AlignmentType.RIGHT, justify: D.AlignmentType.JUSTIFIED };
   const para = (node, extra = {}) => new D.Paragraph({
-    children: inline(node), spacing: { after: 120, ...(node.querySelector('span.math') ? { line: 240, lineRule: D.LineRuleType.AUTO } : {}) }, alignment: ALIGN[node.getAttribute('align')] ?? ((m => m && m.textContent.trim() === node.textContent.trim())(node.querySelector('span.math-display')) ? D.AlignmentType.CENTER : undefined),
+    children: inline(node, parseFloat(node.getAttribute('data-sz')) ? { sz: parseFloat(node.getAttribute('data-sz')) } : {}), spacing: { after: 120, ...(node.querySelector('span.math, img[data-img]') ? { line: 240, lineRule: D.LineRuleType.AUTO } : {}) }, alignment: ALIGN[node.getAttribute('align')] ?? ((m => m && m.textContent.trim() === node.textContent.trim())(node.querySelector('span.math-display')) ? D.AlignmentType.CENTER : undefined),
     ...extra, indent: { ...(extra.indent || {}), ...(node.hasAttribute('data-indent') ? { firstLine: 720 } : {}) },
   });
   const liRuns = li => {
@@ -1215,7 +1439,7 @@ function buildDocx(md, pics) {
   const border = { style: D.BorderStyle.SINGLE, size: 4, color: '999999' };
   const none = { style: D.BorderStyle.NONE, size: 0, color: 'FFFFFF' };
   const table = t => {
-    if (!t.hasAttribute('data-plain')) return tableDocx(t, { textW: TEXTW });
+    if (!t.hasAttribute('data-plain')) return tableDocx(t, { textW: TEXTW, font: PM ? FONT : undefined, sz: PM ? Math.round(BODY_PT * 2 * 0.95) : undefined });
     const rows = [...t.querySelectorAll('tr')]; if (!rows.length) return [];
     const plain = t.hasAttribute('data-plain');
     const n = Math.max(...rows.map(r => r.children.length));
@@ -1231,7 +1455,7 @@ function buildDocx(md, pics) {
           shading: c.tagName === 'TH' ? { type: D.ShadingType.CLEAR, fill: 'EDEDED' } : undefined,
           borders: plain ? { top: none, bottom: none, left: none, right: none } : undefined,
           margins: { top: plain ? 0 : 40, bottom: plain ? 0 : 40, left: 80, right: 80 },
-          children: [new D.Paragraph({ children: inline(c, c.tagName === 'TH' ? { b: true } : {}), alignment: ALIGN[c.getAttribute('align')], spacing: plain ? { after: 0 } : undefined })],
+          children: [new D.Paragraph({ children: inline(c, { ...(c.tagName === 'TH' ? { b: true } : {}), imgW: TEXTW / 15 * ((plain && ws.length === n ? ws[i] : 100 / n) / 100) - 14 }), alignment: ALIGN[c.getAttribute('align')], spacing: c.querySelector('img[data-img]') ? { after: 0, line: 240, lineRule: D.LineRuleType.AUTO } : plain ? { after: 0 } : undefined })],
         })),
       })),
     }), new D.Paragraph({ children: [] })];
@@ -1244,7 +1468,7 @@ function buildDocx(md, pics) {
       if (c.nodeType === 3) { if (c.textContent.trim()) out.push(new D.Paragraph({ children: [run(c.textContent.trim(), {})], indent: { left: ind } })); return; }
       if (c.nodeType !== 1) return;
       const tag = c.tagName;
-      if (/^H[1-6]$/.test(tag)) out.push(new D.Paragraph({ heading: HL[+tag[1]], children: inline(c), indent: { left: ind } }));
+      if (/^H[1-6]$/.test(tag)) out.push(new D.Paragraph({ heading: HL[+tag[1]], children: inline(c, parseFloat(c.getAttribute('data-sz')) ? { sz: parseFloat(c.getAttribute('data-sz')) } : {}), alignment: ALIGN[c.getAttribute('align')], indent: { left: ind } }));
       else if (tag === 'P') out.push(para(c, { indent: { left: ind } }));
       else if (tag === 'UL' || tag === 'OL') out.push(...list(c, 0));
       else if (tag === 'TABLE') out.push(...table(c));
@@ -1261,11 +1485,11 @@ function buildDocx(md, pics) {
   return new D.Document({
     creator: 'DocConverter',
     styles: {
-      default: { document: { run: { font: FONT, size: 26 }, paragraph: { spacing: { line: 300 } } } },
+      default: { document: { run: { font: FONT, size: Math.round(BODY_PT * 2) }, paragraph: { spacing: { line: PM ? 276 : 300 } } } },
       paragraphStyles: [hs('Heading1', 32), hs('Heading2', 30), hs('Heading3', 28), hs('Heading4', 26), hs('Heading5', 26), hs('Heading6', 26)],
     },
     numbering: { config: [{ reference: 'bullets', levels: [{ level: 0, format: D.LevelFormat.BULLET, text: '•', alignment: D.AlignmentType.LEFT, style: { paragraph: { indent: { left: 720, hanging: 360 } } } }] }, ...numConfigs] },
-    sections: [{ properties: { page: LAND ? { size: { width: 11906, height: 16838, orientation: D.PageOrientation.LANDSCAPE }, margin: { top: 567, bottom: 567, left: 567, right: 567 } } : { size: { width: 11906, height: 16838 }, margin: { top: 1134, bottom: 1134, left: 1701, right: 850 } } }, children: children.length ? children : [new D.Paragraph('')] }],
+    sections: [{ properties: { page: PM ? { size: { width: pgW, height: pgH, ...(pgLand ? { orientation: D.PageOrientation.LANDSCAPE } : {}) }, margin: { top: mT, bottom: mB, left: mL, right: mR } } : LAND ? { size: { width: 11906, height: 16838, orientation: D.PageOrientation.LANDSCAPE }, margin: { top: 567, bottom: 567, left: 567, right: 567 } } : { size: { width: 11906, height: 16838 }, margin: { top: 1134, bottom: 1134, left: 1701, right: 850 } } }, children: children.length ? children : [new D.Paragraph('')] }],
   });
 }
 
@@ -1280,16 +1504,16 @@ const FORMATS = {
   xlsx: { ext: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
   csv:  { ext: 'csv',  mime: 'text/csv' },
 };
-async function exportBlob(md, fmt, name, pics) {
+async function exportBlob(md, fmt, name, pics, meta) {
   const F = FORMATS[fmt];
   if (['docx', 'docx30', 'html'].includes(fmt) && /\\[\[(]/.test(md)) await mathPrepare(mdToDom(md), fmt !== 'html');
   const mk = (data, mime = F.mime) => new Blob([data], { type: mime + ';charset=utf-8' });
-  if (fmt === 'md') return mk(md);
+  if (fmt === 'md') return mk(md.replace(/<img data-img="([^"]+)"([^>]*)>/g, (m, id, rest) => { const e = IMGS.get(id); return e ? `<img src="${imgDataUrl(e)}"${rest}>` : m; })); // md có format: nhúng hình dạng data URL
   if (fmt === 'mdraw') return mk(toPlainMd(md));
   if (fmt === 'html') return mk(htmlString(md, name));
   if (fmt === 'txt') return mk(domToText(mdToDom(md).body));
   if (fmt === 'json') return mk(JSON.stringify({ name, convertedAt: new Date().toISOString(), markdown: md, text: domToText(mdToDom(md).body) }, null, 2));
-  if (fmt === 'docx') return docx.Packer.toBlob(buildDocx(md, pics));
+  if (fmt === 'docx') return docx.Packer.toBlob(buildDocx(md, pics, meta));
   if (fmt === 'docx30') return docx.Packer.toBlob(ND.build(md, ND.PRESETS[$('#ndSz').value] || ND.PRESETS['27'], pics));
   const dom = mdToDom(md);
   let tl = [...dom.querySelectorAll('table:not([data-plain])')]; if (!tl.length) tl = [...dom.querySelectorAll('table')];
@@ -1341,7 +1565,7 @@ function fromEdit(t) {
     const tk = [...m[1].matchAll(/\{(.+?)\}/g)].map(x => x[1]);
     const a = tk.map(x => AL[x]).find(Boolean);
     return `<p${a ? ` align="${a}"` : ''}${tk.includes('thụt') ? ' data-indent="1"' : ''}>${m[2].split('\n').map(h2).join('<br>')}</p>`;
-  }).join('\n\n');
+  }).join('\n\n').replace(/&lt;(span data-c="[0-9a-fA-F]{6}"|span data-f="m"|\/span|img data-img="\w+" data-w="[\d.]+" alt="[^"<>]*")&gt;/g, '<$1>'); // các thẻ hình/màu do PDF sinh ra đi qua bản chữ chỉnh sửa mà không bị escape
 }
 
 function toPlainMd(md) { // Markdown thuần: bỏ thẻ HTML bố cục, bảng đầu trang → các đoạn theo từng cột
@@ -1362,7 +1586,7 @@ function toPlainMd(md) { // Markdown thuần: bỏ thẻ HTML bố cục, bảng
 const items = []; let running = false, uid = 0;
 const getOpts = () => ({
   ocrMode: $('#ocrMode').value, lang: $('#lang').value, pre: $('#pre').checked, keepBr: $('#keepBr').checked,
-  tables: $('#tables').checked, aiMode: $('#aiMode').value, clean: $('#clean').checked, kind: $('#docKind').value, embed: $('#embed').checked, engine: $('#engine').value, layout: $('#layout').checked, aiKey: $('#aiKey').value.trim(), aiModel: $('#aiModel').value.trim(),
+  tables: $('#tables').checked, keepImg: $('#keepImg').checked, aiMode: $('#aiMode').value, clean: $('#clean').checked, kind: $('#docKind').value, embed: $('#embed').checked, engine: $('#engine').value, layout: $('#layout').checked, aiKey: $('#aiKey').value.trim(), aiModel: $('#aiModel').value.trim(),
 });
 const curFmt = () => $('#fmt').value;
 
@@ -1573,6 +1797,7 @@ function renderPreviewInto(it, target) {
     if (wide) body.classList.add('has-wide');
     if (!body.textContent.trim() && it.md.trim()) body.append(el('pre', {}, it.plain ? it.plain.text : '')); // không bao giờ để khung trống nếu có chữ
     if (document.getElementById('viMark')?.checked && (it.isOcr || (it.ocrPages && it.ocrPages.length))) viMark(body);
+    resolveImgs(body);
     target.replaceChildren(body); renderMathIn(body);
   } catch (e) { target.textContent = e.message; }
 }
@@ -1620,7 +1845,7 @@ async function download(it, f) {
   const btns = [it.ui.dl30, it.ui.dlRaw, it.ui.dl, it.ui.dlMdRaw, it.ui.dlMdFmt];
   try {
     btns.forEach(b => b.disabled = true);
-    saveBlob(await exportBlob(it.md, f, it.file.name, $('#embed').checked ? it.pics : null), outName(it, f));
+    saveBlob(await exportBlob(it.md, f, it.file.name, $('#embed').checked ? it.pics : null, it.meta), outName(it, f));
   } catch (e) { alert('Không xuất được: ' + e.message); } finally { btns.forEach(b => b.disabled = false); }
 }
 async function runQueue() {
@@ -1634,7 +1859,7 @@ async function runQueue() {
       try {
         const ctx = { opts: getOpts(), progress };
         const r = it.files ? await convertMany(it.files, ctx) : await convertFile(it.file, ctx);
-        it.pics = r.pics || null; it.pagePics = r.pagePics || null; it.ocrPages = r.ocrPages || null; it.isOcr = !!r.isOcr; it.fixLog = []; it.mdBeforeAI = null; it.md = (r.md || '').trim() + '\n'; it.info = r.info || ''; it.warn = r.warn || ''; it.status = 'done';
+        it.pics = r.pics || null; it.meta = r.meta || null; it.pagePics = r.pagePics || null; it.ocrPages = r.ocrPages || null; it.isOcr = !!r.isOcr; it.fixLog = []; it.mdBeforeAI = null; it.md = (r.md || '').trim() + '\n'; it.info = r.info || ''; it.warn = r.warn || ''; it.status = 'done';
         if (!r.md.trim() && !it.warn) it.warn = 'Kết quả trống.';
         const o = ctx.opts;
         if (it.isOcr || (it.ocrPages && it.ocrPages.length)) it.info += viProcess(it, o);
@@ -1671,7 +1896,7 @@ $('#dlAll').onclick = async () => {
         let n = outName(it, f), k = 1; const [b, e] = [n.replace(/\.[^.]+$/, ''), n.match(/\.[^.]+$/)[0]];
         if (used.has(n)) continue;
         while (used.has(n)) n = `${b} (${k++})${e}`;
-        used.add(n); zip.file(n, await exportBlob(it.md, f, it.file.name, $('#embed').checked ? it.pics : null));
+        used.add(n); zip.file(n, await exportBlob(it.md, f, it.file.name, $('#embed').checked ? it.pics : null, it.meta));
       }
     }
     saveBlob(await zip.generateAsync({ type: 'blob' }), 'converted.zip');

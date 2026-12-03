@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><style>
+@page{size:A4;margin:22mm 20mm}
+body{font:11pt/1.45 "Liberation Sans",Arial,sans-serif;color:#111}
+h1{font-size:20pt;text-align:center;margin:0 0 4pt}.sub{text-align:center;color:#555;margin-bottom:12pt}
+h2{font-size:14pt;margin:14pt 0 4pt;color:#1f4e79}p{margin:0 0 7pt;text-align:justify}
+img.c{display:block;margin:6pt auto;width:70%}.cap{text-align:center;font-style:italic;font-size:10pt;color:#444}
+table{border-collapse:collapse;width:100%;margin:6pt 0 10pt}td,th{border:1px solid #666;padding:3pt 6pt}th{background:#e8eef7}
+.two{display:flex;gap:14pt}.two div{flex:1}.two img{width:100%}.red{color:#c00000}.mono{font-family:"Liberation Mono",monospace}
+</style><body>
+<h1>BÁO CÁO KẾT QUẢ HỌC TẬP</h1><div class="sub">Chương trình Sư phạm tiếng Anh · English Teacher Education</div>
+<h2>1. Tổng quan / Overview</h2>
+<p>Báo cáo này trình bày kết quả đánh giá <b>chuẩn đầu ra</b>. This report summarises the learning outcomes, with <i>charts</i> and <i>tables</i>. Chữ <span class="red">màu đỏ</span> dùng để nhấn mạnh.</p>
+<img class="c" id="chart"><div class="cap">Hình 1. Kết quả đánh giá</div>
+<h2>2. Số liệu chi tiết</h2>
+<table><tr><th>Chuẩn đầu ra</th><th>Điểm TB</th><th>Đạt (%)</th></tr><tr><td>CLO1</td><td>7,2</td><td>52</td></tr><tr><td>CLO2</td><td>7,8</td><td>68</td></tr></table>
+<ul><li>Listening and speaking skills</li><li>Kỹ năng đọc hiểu và viết</li></ul>
+<p class="mono">code: score = sum(weights) / n</p>
+<div class="two"><div><img id="ph1"><div class="cap">Hình 2a</div></div><div><img id="ph2"><div class="cap">Hình 2b</div></div></div>
+<script>
+const mk=(id,w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'));document.getElementById(id).src=c.toDataURL('image/png');};
+mk('chart',900,520,g=>{g.fillStyle='#fff';g.fillRect(0,0,900,520);[52,68,81,74,90].forEach((v,i)=>{g.fillStyle=`hsl(${210+i*20},60%,45%)`;g.fillRect(80+i*160,470-v*4,100,v*4);});g.fillStyle='#000';g.fillRect(60,468,820,3);});
+for(const id of ['ph1','ph2']) mk(id,640,420,g=>{const gr=g.createLinearGradient(0,0,640,420);gr.addColorStop(0,'#3a5ba0');gr.addColorStop(1,'#e0c040');g.fillStyle=gr;g.fillRect(0,0,640,420);g.fillStyle='#e6be3c';g.beginPath();g.arc(320,200,90,0,7);g.fill();});
+</script>
+</body>

@@ -410,6 +410,7 @@ h3 .ic,.aihead .ic{color:var(--accent)}
       <label class="chk"><input type="checkbox" id="layout" checked><span>Giữ bố cục văn bản hành chính<small>Căn giữa/phải/đều, thụt đầu dòng, bảng 2 cột quốc hiệu – cơ quan, in đậm, ngắt trang. Tắt nếu muốn Markdown thuần.</small></span></label>
       <label class="chk"><input type="checkbox" id="clean" checked><span>Lọc chữ rác ở vùng không phải chữ<small>Bỏ chữ ký, con dấu, hình, đường kẻ bị đọc nhầm thành chữ; khi làm sạch ảnh cũng loại mực xanh và dấu đỏ.</small></span></label>
       <label class="chk"><input type="checkbox" id="viMark" checked><span>Tô sáng chỗ nghi sai trong Xem trước<small>Vàng: âm tiết không hợp lệ. Xanh: có thể mất dấu (dan→dân/dán…). Đỏ: ký hiệu lạ. Rê chuột xem gợi ý. Chỉ để soát mắt, không đưa vào file tải về.</small></span></label>
+      <label class="chk"><input type="checkbox" id="keepImg" checked><span>Giữ hình, màu, bảng, phông khi chuyển PDF → Word<small>Tách hình/biểu đồ và đặt đúng vị trí (hai hình đứng cạnh nhau vẫn cạnh nhau), giữ màu chữ, bảng có đường kẻ, dấu đầu dòng, phông và cỡ chữ, cỡ giấy/lề của PDF. Trang quét: dò hình và bảng trên ảnh. Tắt nếu muốn Word gọn, chỉ có chữ.</small></span></label>
       <label class="chk"><input type="checkbox" id="viSkip"><span>Tiết kiệm AI: bỏ qua trang trông đã sạch<small>Khi dùng "Tesseract đọc trước, AI chỉ sửa lỗi": trang ≥98% âm tiết hợp lệ, không bảng, ít số thì không gửi cho AI. Lưu ý: chữ mất dấu mà vẫn thành từ hợp lệ (dán→dan) không bị phát hiện.</small></span></label>
       <label class="chk"><input type="checkbox" id="tables" checked><span>Dò bảng có đường kẻ (Tesseract)<small>Tự tìm khung bảng, OCR từng ô, nhận diện ô gộp. Bảng lớn nên dùng AI.</small></span></label>
       <label class="chk"><input type="checkbox" id="pre" checked><span>Làm sạch ảnh trước khi OCR<small>Khử bóng, tăng tương phản, loại dấu đỏ (Tesseract).</small></span></label>
@@ -462,7 +463,7 @@ h3 .ic,.aihead .ic{color:var(--accent)}
 <script src="vi-data.js?v=a12b3e02"></script>
 <script src="vi-freq.js?v=01931de3"></script>
 <script src="vi-syllables.js?v=709343d3"></script>
-<script src="i18n.js?v=bd67ac23"></script>
-<script src="app.js?v=56ac5ddb"></script>
+<script src="i18n.js?v=3e3b33a2"></script>
+<script src="app.js?v=b9f85437"></script>
 </body>
 </html>
