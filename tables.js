@@ -61,8 +61,9 @@ const TBL = (() => {
   const mergeIv = iv => { iv.sort((a, b) => a[0] - b[0]); const o = []; for (const x of iv) { const l = o[o.length - 1]; if (l && x[0] <= l[1] + 6) l[1] = Math.max(l[1], x[1]); else o.push([...x]); } return o; };
   const cover = (iv, a, b) => { let c = 0; for (const [s, e] of iv) { const ov = Math.min(e, b) - Math.max(s, a); if (ov > 0) c += ov; } return c / Math.max(1, b - a); };
 
-  function buildTable(H, V, mk) {
-    const Y = cluster(H.map(s => s.pos)), X = cluster(V.map(s => s.pos));
+  function buildTable(H, V, mk, cov = 0.5) {
+    const tol = Math.max(5, Math.round(Math.min(mk.w, mk.h) * 0.0075)); // đường kẻ đôi / nét dày / ảnh chụp nghiêng: các đường cách nhau ít hơn ngưỡng (tỉ lệ theo cỡ ảnh) là MỘT đường
+    const Y = cluster(H.map(s => s.pos), tol), X = cluster(V.map(s => s.pos), tol);
     if (Y.length < 3 || X.length < 3) return null;
     const hAt = Y.map(() => []), vAt = X.map(() => []);
     H.forEach(s => hAt[nearest(Y, s.pos)].push([s.c0, s.c1])); V.forEach(s => vAt[nearest(X, s.pos)].push([s.c0, s.c1]));
@@ -74,8 +75,8 @@ const TBL = (() => {
     const { mh, mv, w, h } = mk;
     const vLine = (x, ya, yb) => { let c = 0, n = 0; const xi = Math.round(x); for (let y = Math.round(ya) + 2; y < Math.round(yb) - 1; y++, n++) { for (let dx = -2; dx <= 2; dx++) { const xx = xi + dx; if (xx >= 0 && xx < w && mv[y * w + xx]) { c++; break; } } } return n ? c / n : 1; };
     const hLine = (y, xa, xb) => { let c = 0, n = 0; const yi = Math.round(y); for (let x = Math.round(xa) + 2; x < Math.round(xb) - 1; x++, n++) { for (let dy = -2; dy <= 2; dy++) { const yy = yi + dy; if (yy >= 0 && yy < h && mh[yy * w + x]) { c++; break; } } } return n ? c / n : 1; };
-    for (let i = 0; i < nr; i++) for (let j = 0; j < nc - 1; j++) if (vLine(X[j + 1], Y[i], Y[i + 1]) < 0.5) uni(i * nc + j, i * nc + j + 1);
-    for (let i = 0; i < nr - 1; i++) for (let j = 0; j < nc; j++) if (hLine(Y[i + 1], X[j], X[j + 1]) < 0.5) uni(i * nc + j, (i + 1) * nc + j);
+    for (let i = 0; i < nr; i++) for (let j = 0; j < nc - 1; j++) if (vLine(X[j + 1], Y[i], Y[i + 1]) < cov) uni(i * nc + j, i * nc + j + 1);
+    for (let i = 0; i < nr - 1; i++) for (let j = 0; j < nc; j++) if (hLine(Y[i + 1], X[j], X[j + 1]) < cov) uni(i * nc + j, (i + 1) * nc + j);
     const sets = new Map();
     for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) { const r = find(i * nc + j); if (!sets.has(r)) sets.set(r, []); sets.get(r).push([i, j]); }
     const cells = [];
@@ -90,7 +91,7 @@ const TBL = (() => {
     return { x0: X[0], x1: X[X.length - 1], y0: Y[0], y1: Y[Y.length - 1], nr, nc, X, Y, cells };
   }
 
-  function detect(cv) {
+  function detect(cv, opt = {}) {   // opt.cov: tỉ lệ phủ tối thiểu để coi là CÓ đường kẻ (0.5 cho ảnh chụp; ~0.8 cho trang PDF dựng sạch, tránh nét chữ cắt ranh giới bị tính là kẻ)
     const mk = mask(cv), { mh, mv, w, h } = mk, minRun = Math.max(25, Math.round(Math.min(w, h) * 0.02));
     const H = mergeCollinear(segments((y, x) => mh[y * w + x], h, w, minRun, 7));
     const V = mergeCollinear(segments((x, y) => mv[y * w + x], w, h, minRun, 7));
@@ -106,8 +107,8 @@ const TBL = (() => {
     const tables = [];
     for (const g of groups.values()) {
       const hh = g.filter(s => s.t === 'h'), vv = g.filter(s => s.t === 'v'); if (hh.length < 3 || vv.length < 3) continue;
-      const t = buildTable(hh, vv, mk);
-      if (t && t.x1 - t.x0 > 100 && t.y1 - t.y0 > 40) tables.push(t);
+      const t = buildTable(hh, vv, mk, opt.cov || 0.5);
+      if (t && t.x1 - t.x0 > 100 && t.y1 - t.y0 > 40) { t.hSegs = hh; t.vSegs = vv; tables.push(t); } // đoạn kẻ thật (để xoá đường kẻ khi đọc chữ và để biết ô nào bị đường kẻ ngăn)
     }
     return tables.sort((a, b) => a.y0 - b.y0);
   }

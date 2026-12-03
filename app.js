@@ -179,16 +179,16 @@ function layoutToMd(lines, W, o) {
     if (!o.rich && segs.length > 1) segs = [{ ...segs[0], t: segs.map(s => s.t).join('  '), x1: segs[segs.length - 1].x1 }];
     if (segs.length >= 2) {
       const sameCols = last && last.type === 'table' && last.cols === segs.length && last.rows[last.rows.length - 1].every((q, i) => q.x0 === null || Math.abs(q.x0 - segs[i].x0) < CW * 0.08);
-      if (last && last.type === 'table' && last.cols === segs.length && (gap < medH * 1.2 || (o.pt && sameCols && gap < medH * 2.4))) last.rows.push(segs); // PDF: hàng bảng có đệm rộng vẫn là một bảng nếu các cột thẳng hàng
-      else blocks.push({ type: 'table', cols: segs.length, rows: [segs] });
+      if (last && last.type === 'table' && last.cols === segs.length && (gap < medH * 1.2 || (o.pt && sameCols && gap < medH * 2.4))) { last.rows.push(segs); last.y1 = ln.y1; } // PDF: hàng bảng có đệm rộng vẫn là một bảng nếu các cột thẳng hàng
+      else blocks.push({ type: 'table', cols: segs.length, rows: [segs], y0: ln.y0, y1: ln.y1 });
       continue;
     }
     const s = segs[0];
     if (last && last.type === 'table' && last.cols === 2 && gap < medH * 0.8) {
       const mid = tblMid(last);
       if (mid !== null) {
-        if (s.x1 <= mid + CW * 0.02) { last.rows.push([s, { t: '', x0: null }]); continue; }
-        if (s.x0 >= mid - CW * 0.02) { last.rows.push([{ t: '', x0: null }, s]); continue; }
+        if (s.x1 <= mid + CW * 0.02) { last.rows.push([s, { t: '', x0: null }]); last.y1 = ln.y1; continue; }
+        if (s.x0 >= mid - CW * 0.02) { last.rows.push([{ t: '', x0: null }, s]); last.y1 = ln.y1; continue; }
       }
     }
     blocks.push({ type: 'line', s, gap, first: ln.first });
@@ -214,7 +214,40 @@ function layoutToMd(lines, W, o) {
       return lead + (bold && r.i ? `***${core}***` : bold ? `**${core}**` : r.i ? `*${core}*` : core) + trail;
     }).join('');
   };
+  // PDF: các hàng bảng không đường kẻ có số ô khác nhau (ô trống) bị tách thành nhiều bảng → gộp lại và chia cột theo KHOẢNG TRỐNG mà không dòng nào cắt qua
+  // (cách của sniplite: ranh giới cột là dải dọc không có chữ ở ít nhất hai hàng, hai bên đều có chữ)
+  const gridCuts = rows => {
+    const segs = rows.flatMap(r => r.filter(q => q.x0 !== null && q.t)).sort((a, b) => a.x0 - b.x0); if (segs.length < 4) return null;
+    const iv = []; for (const q of segs) { const l = iv[iv.length - 1]; if (l && q.x0 <= l.e + medH * 0.45) l.e = Math.max(l.e, q.x1); else iv.push({ s: q.x0, e: q.x1 }); }
+    if (iv.length < 3) return null;
+    const hit = (r, v) => r.some(q => q.x0 !== null && q.t && q.x1 >= v.s - 1 && q.x0 <= v.e + 1);
+    // hai khoảng liền kề KHÔNG bao giờ cùng xuất hiện trong một hàng (tiêu đề căn giữa và số căn phải của cùng một cột) → gộp thành một cột; ranh giới thật = có ≥2 hàng mà cả hai bên đều có chữ
+    for (;;) { let bk = -1, bv = 2; for (let k = 0; k + 1 < iv.length; k++) { const c = rows.filter(r => hit(r, iv[k]) && hit(r, iv[k + 1])).length; if (c < bv) { bv = c; bk = k; } } if (bk < 0) break; iv.splice(bk, 2, { s: iv[bk].s, e: iv[bk + 1].e }); } // gộp cặp ít cùng hàng nhất trước (tiêu đề thuộc cột có SỐ ở gần nó nhất theo hàng)
+    const cuts = []; for (let k = 0; k + 1 < iv.length; k++) cuts.push((iv[k].e + iv[k + 1].s) / 2);
+    return cuts.length >= 2 ? cuts : null;
+  };
+  if (o.pt) {
+    for (let i = 0; i + 1 < blocks.length;) {
+      const a = blocks[i], b = blocks[i + 1];
+      if (a.type === 'table' && b.type === 'table' && b.y0 - a.y1 < medH * 2.4) {
+        const rows = [...a.rows, ...b.rows], cuts = gridCuts(rows);
+        if (cuts) { blocks.splice(i, 2, { type: 'table', cols: cuts.length + 1, rows, y0: a.y0, y1: b.y1, cuts }); continue; }
+      }
+      i++;
+    }
+    blocks.forEach(b => { if (b.type === 'table' && !b.cuts && b.rows.length >= 2) { const c = gridCuts(b.rows); if (c && c.length + 1 !== b.cols) { b.cuts = c; b.cols = c.length + 1; } } });
+  }
+  const emitGrid = t => {
+    const cuts = t.cuts, nc = cuts.length + 1, colOf = q => { const cx = (q.x0 + q.x1) / 2; let j = 0; while (j < cuts.length && cx > cuts[j]) j++; return j; };
+    const bounds = [Math.min(...t.rows.flat().filter(q => q.x0 !== null).map(q => q.x0)), ...cuts, Math.max(...t.rows.flat().filter(q => q.x0 !== null).map(q => q.x1))];
+    const grid = t.rows.map(r => { const cell = Array.from({ length: nc }, () => []); r.forEach(q => { if (q.x0 !== null && q.t) cell[colOf(q)].push(q); }); return cell; });
+    const al = Array.from({ length: nc }, (_, j) => { const xs = (grid.length >= 3 ? grid.slice(1) : grid).flatMap(r => r[j]); if (xs.length < 2) return 'left'; const sd = a => { const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length); }, sl = sd(xs.map(q => q.x0)), sr = sd(xs.map(q => q.x1)), sc = sd(xs.map(q => (q.x0 + q.x1) / 2)); return sl <= sr && sl <= sc ? 'left' : sr <= sc ? 'right' : 'center'; });
+    const widths = bounds.slice(1).map((b2, j) => Math.max(5, Math.round((b2 - bounds[j]) / Math.max(1, bounds[nc] - bounds[0]) * 100)));
+    const trs = grid.map(r => '<tr>' + r.map((cs, j) => `<td align="${al[j]}">${cs.map(fmt).join(' ')}</td>`).join('') + '</tr>').join('');
+    return `<table data-plain="1" data-widths="${widths.join(',')}"><tbody>${trs}</tbody></table>`;
+  };
   const emitTable = t => {
+    if (t.cuts) return emitGrid(t);
     const mid = t.cols === 2 ? tblMid(t) : null;
     const bounds = mid !== null ? [L, mid, R] : Array.from({ length: t.cols + 1 }, (_, i) => L + CW * i / t.cols);
     const widths = bounds.slice(1).map((b, i) => Math.max(8, Math.round((b - bounds[i]) / CW * 100)));
@@ -558,13 +591,18 @@ function runsFromEl(el, sz, bold, font) {
   });
   walk(el, { b: bold }); return out;
 }
+function fitColumns(tw, need) { // mỗi cột ≥ độ rộng cần cho từ dài nhất; phần thiếu lấy bớt từ các cột còn dư (tổng giữ nguyên)
+  let lack = 0, spare = 0; tw.forEach((w, j) => { if (w < need[j]) lack += need[j] - w; else spare += w - need[j]; });
+  return lack > 0 && spare > lack ? tw.map((w, j) => w < need[j] ? need[j] : Math.round(w - (w - need[j]) / spare * lack)) : tw;
+}
 function tableDocx(t, o = {}) {
   const D = docx, g = tableGrid(t); if (!g.cells.length) return [];
   const nc = g.nc, total = o.textW || 9355;
-  const sz = o.sz || (nc <= 6 ? 22 : nc <= 9 ? 20 : nc <= 14 ? 18 : nc <= 20 ? 16 : 14);
+  const dsz = parseFloat(t.getAttribute('data-sz')), sz = dsz > 0 ? Math.round(dsz * 2 * 0.95) : (o.sz || (nc <= 6 ? 22 : nc <= 9 ? 20 : nc <= 14 ? 18 : nc <= 20 ? 16 : 14));   // cỡ chữ đo ngay trong bảng của PDF
   let ws = (t.getAttribute('data-widths') || '').split(',').map(Number).filter(Boolean);
   if (ws.length !== nc) { ws = Array(nc).fill(3); g.cells.forEach(c => { if (c.cs === 1) ws[c.c] = Math.max(ws[c.c], Math.min(40, c.el.textContent.trim().length)); }); }
-  const sum = ws.reduce((a, b) => a + b, 0), tw = ws.map(x => Math.max(260, Math.round(x / sum * total)));
+  const sum = ws.reduce((a, b) => a + b, 0); let tw = ws.map(x => Math.max(260, Math.round(x / sum * total)));
+  { const need = Array(nc).fill(0); g.cells.forEach(c => { if (c.cs !== 1) return; const tok = c.el.textContent.split(/\s+/).reduce((m, x) => Math.max(m, x.length), 0); need[c.c] = Math.max(need[c.c], Math.ceil(tok * (sz / 2) * 0.62 * 20 + 150)); }); tw = fitColumns(tw, need); }
   const bd = { style: D.BorderStyle.SINGLE, size: 4, color: '000000' };
   const AL = { left: D.AlignmentType.LEFT, center: D.AlignmentType.CENTER, right: D.AlignmentType.RIGHT, justify: D.AlignmentType.JUSTIFIED };
   const rows = [];
@@ -575,11 +613,11 @@ function tableDocx(t, o = {}) {
       children: cs.map(c => {
         const th = c.el.tagName === 'TH', al = c.el.getAttribute('align') || (th ? 'center' : '');
         const w = tw.slice(c.c, c.c + c.cs).reduce((a, b) => a + b, 0);
-        const paras = c.el.innerHTML.split(/<br\s*\/?>/i).map(hh => { const d = document.createElement('div'); d.innerHTML = hh; return new D.Paragraph({ alignment: AL[al], spacing: { before: 0, after: 0 }, children: runsFromEl(d, sz, th, o.font) }); });
+        const paras = c.el.innerHTML.split(/<br\s*\/?>/i).map(hh => { const d = document.createElement('div'); d.innerHTML = hh; return new D.Paragraph({ alignment: AL[al], run: { size: sz }, spacing: { before: 0, after: 0, line: 240, lineRule: D.LineRuleType.AUTO }, children: runsFromEl(d, sz, th, o.font) }); });
         return new D.TableCell({
           columnSpan: c.cs > 1 ? c.cs : undefined, rowSpan: c.rs > 1 ? c.rs : undefined, width: { size: w, type: D.WidthType.DXA },
           verticalAlign: D.VerticalAlign.CENTER, shading: th ? { type: D.ShadingType.CLEAR, fill: 'EDEDED' } : undefined,
-          margins: { top: 30, bottom: 30, left: 50, right: 50 }, children: paras,
+          margins: { top: nc >= 12 ? 12 : 30, bottom: nc >= 12 ? 12 : 30, left: 50, right: 50 }, children: paras,
         });
       }),
     }));
@@ -594,9 +632,9 @@ function tableAoa(t) {
   });
   return { aoa, merges };
 }
-function gridToMd(t, texts) {
+function gridToMd(t, texts, opt = {}) {
   const cells = t.cells.map((c, i) => ({ ...c, text: texts[i] || '' }));
-  if (!cells.some(c => c.rs > 1 || c.cs > 1)) {
+  if (!opt.html && !cells.some(c => c.rs > 1 || c.cs > 1)) {
     const rows = Array.from({ length: t.nr }, () => Array(t.nc).fill(''));
     cells.forEach(c => { rows[c.r0][c.c0] = c.text; }); return rowsToMd(rows);
   }
@@ -609,7 +647,170 @@ function gridToMd(t, texts) {
     const rc = cells.filter(c => c.r0 === r).sort((a, b) => a.c0 - b.c0), tag = r < hdr ? 'th' : 'td';
     rows.push('<tr>' + rc.map(c => `<${tag}${c.rs > 1 ? ` rowspan="${c.rs}"` : ''}${c.cs > 1 ? ` colspan="${c.cs}"` : ''}>${esc(c.text)}</${tag}>`).join('') + '</tr>');
   }
-  return `<table data-widths="${ws.join(',')}">\n${rows.join('\n')}\n</table>`;
+  return `<table data-widths="${ws.join(',')}"${opt.sz ? ` data-sz="${opt.sz}"` : ''}>\n${rows.join('\n')}\n</table>`;
+}
+/* ===== Đọc bảng bằng MỘT lượt OCR cả bảng (đã xoá đường kẻ) rồi chia chữ vào lưới =====
+   Đọc từng ô riêng (ocrCells) rất dễ ra rác trên ảnh chụp: ô nhỏ, còn dính nét kẻ, ảnh mờ. Đọc cả bảng cho chữ sạch và có toạ độ;
+   lưới kẻ chỉ dùng để chia hàng/cột; ô gộp suy ra từ CHỮ (một cụm chữ vắt qua ranh giới cột mà không có đường kẻ chặn); số điểm sửa theo định dạng cột. */
+async function ocrTableWords(src, t, opts, mult = 1) {
+  const rowsH = t.Y.slice(1).map((y, i) => y - t.Y[i]).sort((a, b) => a - b), medRow = rowsH[rowsH.length >> 1] || 30;
+  const S = Math.max(1, Math.min(2.6, 36 / medRow)) * mult;   // hàng cao ~36px sau khi phóng là cỡ Tesseract đọc ổn định nhất (đo: phóng thêm lên 2× lại kém đi)
+  const pad = 8;
+  const x0 = Math.max(0, Math.floor(t.x0 - pad)), y0 = Math.max(0, Math.floor(t.y0 - pad)), x1 = Math.min(src.width, Math.ceil(t.x1 + pad)), y1 = Math.min(src.height, Math.ceil(t.y1 + pad)), w = x1 - x0, h = y1 - y0;
+  const cw = Math.round(w * S), ch = Math.round(h * S); if (cw * ch > 3.2e7) return null;
+  const c = el('canvas'); c.width = cw; c.height = ch; const g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, cw, ch); g.imageSmoothingQuality = 'high'; g.drawImage(src, x0, y0, w, h, 0, 0, cw, ch);
+  // xoá đường kẻ: điểm TỐI nằm trong đoạn tối liên tục dài (ngang ≥ ~40px, dọc ≥ ~0.7 chiều cao hàng — nét chữ ngắn hơn nhiều) → trắng
+  const id = g.getImageData(0, 0, cw, ch), d = id.data, N = cw * ch, gr = new Uint8Array(N), hist = new Uint32Array(256);
+  for (let i = 0, q = 0; i < N; i++, q += 4) { const v = (d[q] * 77 + d[q + 1] * 151 + d[q + 2] * 28) >> 8; gr[i] = v; hist[v]++; }
+  let acc = 0, bg = 255; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= N * 0.3) { bg = v; break; } }   // độ sáng của nền giấy (phân vị 70%)
+  const dark = new Uint8Array(N), kill = new Uint8Array(N), thr = bg * 0.74; for (let i = 0; i < N; i++) dark[i] = gr[i] < thr ? 1 : 0;
+  const hmin = Math.round(40 * S), vmin = Math.round(Math.max(22, medRow * 0.7) * S);
+  for (let y = 0; y < ch; y++) { let run = 0; for (let x = 0; x <= cw; x++) { if (x < cw && dark[y * cw + x]) run++; else { if (run >= hmin) for (let q = x - run; q < x; q++) kill[y * cw + q] = 1; run = 0; } } }
+  for (let x = 0; x < cw; x++) { let run = 0; for (let y = 0; y <= ch; y++) { if (y < ch && dark[y * cw + x]) run++; else { if (run >= vmin) for (let q = y - run; q < y; q++) kill[q * cw + x] = 1; run = 0; } } }
+  const fillv = Math.min(255, Math.round(bg));
+  for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) if (kill[y * cw + x]) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = ((y + dy) * cw + x + dx) * 4; if (d[j] < fillv) { d[j] = d[j + 1] = d[j + 2] = fillv; } }
+  g.putImageData(id, 0, 0);
+  const worker = await getWorker(opts.lang), saved = ocr.onProgress; ocr.onProgress = null;
+  let data; try { await worker.setParameters({ tessedit_pageseg_mode: '6' }); ({ data } = await worker.recognize(c)); } finally { await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' }); ocr.onProgress = saved; }
+  const words = [];
+  (data.blocks || []).forEach(b => (b.paragraphs || []).forEach(pa => (pa.lines || []).forEach(l => (l.words || []).forEach(wd => {
+    const tx = (wd.text || '').trim(); if (!tx || (/^[|¦\\/_—–[\]{}()=~`'’‘.,:;]{1,2}$/.test(tx) && wd.confidence < 85)) return;
+    words.push({ t: tx, x0: x0 + wd.bbox.x0 / S, x1: x0 + wd.bbox.x1 / S, y0: y0 + wd.bbox.y0 / S, y1: y0 + wd.bbox.y1 / S, conf: wd.confidence });
+  }))));
+  return { words, conf: data.confidence, canvas: c, S, ox: x0, oy: y0 };
+}
+/* Điểm/số: cột nào phần lớn là "d.d" (hoặc "dd.dd") thì ô "80", "100", "9:0", "90]" được sửa theo cùng định dạng */
+function harmonizeNumbers(grid) {
+  const nr = grid.length, nc = grid[0] ? grid[0].length : 0;
+  for (let c = 0; c < nc; c++) {
+    const vals = grid.map(r => r[c]).filter(v => v && v.trim()); if (vals.length < 4) continue;
+    const dec = vals.filter(v => /^\d{1,2}[.,]\d{1,2}$/.test(v.trim())); if (dec.length / vals.length < 0.5) continue;
+    const dp = {}; dec.forEach(v => { const k = v.trim().split(/[.,]/)[1].length; dp[k] = (dp[k] || 0) + 1; }); const d = +Object.entries(dp).sort((a, b) => b[1] - a[1])[0][0];
+    for (let r = 0; r < nr; r++) {
+      const v = grid[r][c]; if (!v) continue; const z = v.trim().replace(/[|\][)(}{!]+$/, '').replace(/^[|\][)(}{!]+/, '').replace(/[:;,]/, '.').replace(/\s+/g, '');
+      if (/^\d{1,2}[.]\d{1,2}$/.test(z)) { grid[r][c] = z; continue; }
+      if (/^\d+$/.test(z) && z.length >= d + 1 && z.length <= d + 2) grid[r][c] = z.slice(0, z.length - d) + '.' + z.slice(z.length - d); // "80" → "8.0", "100" → "10.0"
+    }
+  }
+}
+const cleanCell = t => t.replace(/\s+/g, ' ').replace(/^[|¦\[\]{}!_~\s]+|[|¦\[\]{}!_~\s]+$/g, '').replace(/^\)|\($/g, '').trim();
+/* Cột số (điểm, tín chỉ…): ô trống hoặc đọc ra rác nhưng có mực → đọc lại riêng ô đó chỉ với bộ chữ số (chính xác hơn nhiều với chữ số nghiêng/nhỏ) */
+async function refineNumericCells(tw, cells, opts) {
+  const isNum = x => /^\d+([.,]\d+)?$/.test(x.trim()), byCol = new Map();
+  cells.filter(c => c.cs === 1 && c.rs === 1).forEach(c => { if (!byCol.has(c.c0)) byCol.set(c.c0, []); byCol.get(c.c0).push(c); });
+  const worker = await getWorker(opts.lang), saved = ocr.onProgress; ocr.onProgress = null; let fixed = 0;
+  try {
+    await worker.setParameters({ tessedit_char_whitelist: '0123456789.,', tessedit_pageseg_mode: '7' });
+    for (const col of byCol.values()) {
+      const filled = col.filter(c => c.text.trim()); if (filled.length < 4 || filled.filter(c => isNum(c.text)).length / filled.length < 0.6) continue;
+      const dec = filled.filter(c => /^\d{1,2}[.,]\d{1,2}$/.test(c.text.trim())), dd = {}; dec.forEach(c => { const k = c.text.trim().split(/[.,]/)[1].length; dd[k] = (dd[k] || 0) + 1; });
+      const decCol = dec.length / filled.length >= 0.5, dN = decCol ? +Object.entries(dd).sort((a, b) => b[1] - a[1])[0][0] : 0;
+      const fits = x => decCol ? new RegExp('^\\d{1,2}[.,]\\d{' + dN + '}$').test(x.trim()) : /^\d{1,3}$/.test(x.trim());   // đúng định dạng của cột thì giữ, ngược lại (trống/rác/dính ô bên cạnh) đọc lại
+      for (const c of col) {
+        if (fits(c.text) || c.y1 - c.y0 < 12) continue;
+        const S = tw.S, ins = 4, sx = Math.round((c.x0 - tw.ox) * S + ins * S), sy = Math.round((c.y0 - tw.oy) * S + ins * S), sw = Math.round((c.x1 - c.x0) * S - 2 * ins * S), sh = Math.round((c.y1 - c.y0) * S - 2 * ins * S); if (sw < 12 || sh < 12) continue;
+        const k = 1.5, cc = el('canvas'); cc.width = Math.round(sw * k) + 30; cc.height = Math.round(sh * k) + 30; const cx = cc.getContext('2d', { willReadFrequently: true }); cx.imageSmoothingQuality = 'high'; cx.fillStyle = '#fff'; cx.fillRect(0, 0, cc.width, cc.height); cx.drawImage(tw.canvas, sx, sy, sw, sh, 15, 15, sw * k, sh * k);
+        const d = cx.getImageData(0, 0, cc.width, cc.height).data; let mn = 255, mx = 0; for (let i = 0; i < d.length; i += 4) { const v = (d[i] * 77 + d[i + 1] * 151 + d[i + 2] * 28) >> 8; if (v < mn) mn = v; if (v > mx) mx = v; }
+        if (mx - mn < 70) { cc.width = 0; continue; } // ô thật sự trống
+        const { data } = await worker.recognize(cc); cc.width = 0; const z = (data.text || '').replace(/\s+/g, '');
+        if (/^\d+([.,]\d+)?$/.test(z) && data.confidence > 55) { c.text = z; fixed++; }
+      }
+    }
+  } finally { await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' }); ocr.onProgress = saved; }
+  return fixed;
+}
+/* Hai lượt OCR ở hai cỡ phóng khác nhau (Tesseract khá "nhiễu" theo cỡ): với mỗi ô chọn bản tốt hơn — đúng định dạng cột số, ít âm tiết lạ, ít ký tự rác */
+function mergeCellPasses(a, b) {
+  const key = c => c.r0 + ',' + c.c0 + ',' + c.rs + ',' + c.cs, mb = new Map(b.map(c => [key(c), c])), byCol = new Map();
+  a.forEach(c => { if (c.cs === 1 && c.rs === 1) { if (!byCol.has(c.c0)) byCol.set(c.c0, []); byCol.get(c.c0).push(c); } });
+  const colInfo = new Map();
+  for (const [j, col] of byCol) { const filled = col.filter(c => c.text.trim()); if (filled.length < 4) continue; const dec = filled.filter(c => /^\d{1,2}[.,]\d{1,2}$/.test(c.text.trim())).length, int = filled.filter(c => /^\d{1,3}$/.test(c.text.trim())).length; if ((dec + int) / filled.length >= 0.5) colInfo.set(j, dec >= int ? 'dec' : 'int'); }
+  const score = (c, kind) => {
+    const t = c.text.trim(); let sc = 0;
+    if (kind) { if (kind === 'dec' ? /^\d{1,2}[.,]\d{1,2}$/.test(t) : /^\d{1,3}$/.test(t)) sc += 4; else if (t) sc -= 2; return sc; }
+    if (!t) return -0.5; const bad = viReady() ? VI.scan(t, { withSuggestion: false }).length + VI.asciiSuspects(t).length : 0, junk = (t.match(/[^\p{L}\p{N}\s.,:;/()%+\-–"'&]/gu) || []).length;
+    return Math.min(t.length, 24) * 0.08 - 2 * bad - junk;
+  };
+  return a.map(c => { const o = mb.get(key(c)); if (!o) return c; const kind = c.cs === 1 ? colInfo.get(c.c0) : null; return score(o, kind) > score(c, kind) + 0.4 ? { ...c, text: o.text } : c; });
+}
+/* Ô "yếu" sau lượt quét cả bảng (trống mà có mực, rác, sai định dạng cột số, âm tiết lạ) → đọc lại RIÊNG ô đó như cách cũ (phóng 2–3×, bộ chữ số cho ô số)
+   rồi chọn bản tốt hơn. Bảng nhỏ/sạch (nhiều cột) cho kết quả cũ gần như nguyên vẹn; bảng ảnh chụp chỉ phải đọc lại vài ô. */
+async function refineWeakCells(bin, cells, opts) {
+  const byCol = new Map(); cells.forEach(c => { if (c.cs === 1 && c.rs === 1) { if (!byCol.has(c.c0)) byCol.set(c.c0, []); byCol.get(c.c0).push(c); } });
+  const kinds = new Map();
+  for (const [j, col] of byCol) { const f = col.filter(c => c.text.trim()); if (f.length < 4) continue; const dec = f.filter(c => /^\d{1,2}[.,]\d{1,2}$/.test(c.text.trim())).length, int = f.filter(c => /^\d{1,3}$/.test(c.text.trim())).length; if ((dec + int) / f.length >= 0.5) kinds.set(j, dec >= int ? 'dec' : 'int'); }
+  const q = (c, kind) => { const t = c.text.trim(); if (kind) return (kind === 'dec' ? /^\d{1,2}[.,]\d{1,2}$/.test(t) : /^\d{1,3}$/.test(t)) ? 3 : (t ? -2 : -1); if (!t) return -0.5; const bad = viReady() ? VI.scan(t, { withSuggestion: false }).length + VI.asciiSuspects(t).length : 0, junk = (t.match(/[^\p{L}\p{N}\s.,:;/()%+\-–"'&]/gu) || []).length; return Math.min(t.length, 24) * 0.08 - 2 * bad - junk; };
+  const g = bin.getContext('2d', { willReadFrequently: true }), worker = await getWorker(opts.lang), saved = ocr.onProgress; ocr.onProgress = null; let n = 0;
+  const cleanT = x => x.replace(/\s*\n\s*/g, ' ').replace(/^[|\[\]{}\\_—\s]+|[|\[\]{}\\_—\s]+$/g, '').trim();
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: '6' });
+    for (const c of cells) {
+      const kind = c.cs === 1 ? kinds.get(c.c0) : null, cur = q(c, kind);
+      if (cur >= (kind ? 3 : 0.4) && c.text.trim()) continue;                     // ô tốt rồi
+      const ins = 3, x = Math.round(c.x0 + ins), y = Math.round(c.y0 + ins), w = Math.round(c.x1 - c.x0 - 2 * ins), h = Math.round(c.y1 - c.y0 - 2 * ins); if (w < 8 || h < 8) continue;
+      const d = g.getImageData(x, y, w, h).data; let ink = 0; for (let p = 0; p < d.length; p += 4) if (d[p] < 140) ink++;
+      if (ink / (w * h) < 0.003) continue;                                         // ô thật sự trống
+      const k = h < 45 ? 3 : h < 90 ? 2 : 1, cc = el('canvas'); cc.width = (w + 20) * k; cc.height = (h + 20) * k; const cx = cc.getContext('2d'); cx.imageSmoothingQuality = 'high'; cx.fillStyle = '#fff'; cx.fillRect(0, 0, cc.width, cc.height); cx.drawImage(bin, x, y, w, h, 10 * k, 10 * k, w * k, h * k);
+      const { data } = await worker.recognize(cc); let tx = cleanT(data.text || '');
+      const mostlyNum = tx && /\d/.test(tx) && tx.length <= 14 && tx.replace(/[\d\s.,|\/()%-]/g, '').length <= 2 && !/^[A-Za-zĐđ]{2,}\d+$/.test(tx);
+      if (kind || mostlyNum || (!tx && w < 130)) {
+        await worker.setParameters({ tessedit_char_whitelist: '0123456789.,/-%()', tessedit_pageseg_mode: '7' });
+        const r2 = await worker.recognize(cc); const t2 = cleanT(r2.data.text || '').replace(/\s+/g, '');
+        await worker.setParameters({ tessedit_char_whitelist: '', tessedit_pageseg_mode: '6' });
+        if (t2 && (kind || mostlyNum || r2.data.confidence > 82)) tx = t2;
+      }
+      cc.width = 0;
+      if (q({ text: tx }, kind) > cur + 0.3) { c.text = tx; n++; }
+    }
+  } finally { await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' }); ocr.onProgress = saved; }
+  return n;
+}
+/* Bảng PDF dựng sạch: ô gộp lấy theo ĐƯỜNG KẺ (chính xác tuyệt đối), chữ lấy từ lớp chữ gán theo tâm vào từng ô */
+function tableFromLineCells(t, words) {
+  const hs = words.map(w => w.y1 - w.y0).sort((a, b) => a - b), medH = hs[hs.length >> 1] || 12;
+  const cells = t.cells.map(c => ({ r0: c.r0, c0: c.c0, rs: c.rs, cs: c.cs, x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1, ws: [] }));
+  for (const w of words) { const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2, c = cells.find(q => cx >= q.x0 && cx < q.x1 && cy >= q.y0 && cy < q.y1) || cells.find(q => cx >= q.x0 - 2 && cx <= q.x1 + 2 && cy >= q.y0 - 2 && cy <= q.y1 + 2); if (c) c.ws.push(w); }
+  return cells.map(c => {
+    const lines = []; for (const w of c.ws.sort((a, b) => (a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2)) { const cy = (w.y0 + w.y1) / 2, l = lines.find(q => Math.abs(q.cy - cy) < medH * 0.55); if (l) { l.ws.push(w); l.cy = (l.cy * (l.ws.length - 1) + cy) / l.ws.length; } else lines.push({ cy, ws: [w] }); }
+    const text = lines.map(l => l.ws.sort((a, b) => a.x0 - b.x0).map(w => w.t).join(' ')).join(' ').replace(/\s+/g, ' ').trim();
+    return { r0: c.r0, c0: c.c0, rs: c.rs, cs: c.cs, x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1, text };
+  });
+}
+function tableFromWords(t, words) {
+  const nr = t.Y.length - 1, nc = t.X.length - 1; if (nr < 1 || nc < 1 || !words.length) return null;
+  const hs = words.map(w => w.y1 - w.y0).sort((a, b) => a - b), medH = hs[hs.length >> 1] || 14;
+  const colOf = x => { for (let j = 0; j < nc; j++) if (x < t.X[j + 1]) return j; return nc - 1; }, rowOf = y => { for (let i = 0; i < nr; i++) if (y < t.Y[i + 1]) return i; return nr - 1; };
+  const vBlock = (j, i) => (t.vSegs || []).some(sg => Math.abs(sg.pos - t.X[j]) <= Math.max(6, medH * 0.5) && sg.c0 <= t.Y[i] + 3 && sg.c1 >= t.Y[i + 1] - 3);   // có đường kẻ dọc thật ở ranh giới j trong hàng i?
+  const hBlock = (i, j0, j1) => (t.hSegs || []).some(sg => Math.abs(sg.pos - t.Y[i]) <= Math.max(6, medH * 0.5) && sg.c0 <= t.X[j0] + 3 && sg.c1 >= t.X[j1 + 1] - 3);
+  const perRow = Array.from({ length: nr }, () => []); for (const w of words) perRow[rowOf((w.y0 + w.y1) / 2)].push(w);
+  const grid = Array.from({ length: nr }, () => Array(nc).fill('')), span = Array.from({ length: nr }, () => Array(nc).fill(null));
+  for (let i = 0; i < nr; i++) {
+    const rw = perRow[i]; if (!rw.length) continue;
+    const lines = []; for (const w of rw.slice().sort((a, b) => (a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2)) { const cy = (w.y0 + w.y1) / 2, l = lines.find(q => Math.abs(q.cy - cy) < medH * 0.55); if (l) { l.ws.push(w); l.cy = (l.cy * (l.ws.length - 1) + cy) / l.ws.length; } else lines.push({ cy, ws: [w] }); }
+    const phrases = [], crosses = (a, b) => { for (let j = a + 1; j <= b; j++) if (vBlock(j, i)) return true; return false; };
+    for (const l of lines) { let cur = null; for (const w of l.ws.sort((a, b) => a.x0 - b.x0)) { const j0 = colOf((w.x0 + w.x1) / 2); if (cur && w.x0 - cur.x1 < medH * 1.1 && !crosses(cur.cEnd, j0)) { cur.t += ' ' + w.t; cur.x1 = w.x1; cur.cEnd = j0; } else { cur = { t: w.t, x0: w.x0, x1: w.x1, c0: j0, cEnd: j0, ln: l }; phrases.push(cur); } } }
+    const byCol = Array.from({ length: nc }, () => []); phrases.forEach(ph => byCol[ph.c0].push(ph));
+    for (let j = 0; j < nc; j++) {
+      if (!byCol[j].length) continue;
+      const parts = byCol[j].sort((a, b) => (a.ln.cy - b.ln.cy) || a.x0 - b.x0); grid[i][j] = parts.map(q => q.t).join(' ');
+      const reach = Math.max(...parts.map(q => q.cEnd)); span[i][j] = { cs: 1, rs: 1 };
+      if (reach > j) { let free = true; for (let k = j + 1; k <= reach; k++) if (byCol[k].length) free = false; if (free) span[i][j].cs = reach - j + 1; }
+    }
+  }
+  const covered = Array.from({ length: nr }, () => Array(nc).fill(false));
+  for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) {
+    if (covered[i][j] || !span[i][j]) continue; const sp = span[i][j]; let rs = 1;
+    while (i + rs < nr && !hBlock(i + rs, j, j + sp.cs - 1)) { let empty = true; for (let k = j; k < j + sp.cs; k++) if (grid[i + rs][k]) empty = false; if (!empty) break; rs++; } // ô trên có chữ, ô dưới trống và không có kẻ ngang ngăn → gộp dọc
+    sp.rs = rs; for (let a = i; a < i + rs; a++) for (let b = j; b < j + sp.cs; b++) if (a !== i || b !== j) covered[a][b] = true;
+  }
+  harmonizeNumbers(grid);
+  const out = [];
+  for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) {
+    if (covered[i][j]) continue; const sp = span[i][j] || { cs: 1, rs: 1 };
+    out.push({ r0: i, c0: j, rs: sp.rs, cs: sp.cs, x0: t.X[j], x1: t.X[j + sp.cs], y0: t.Y[i], y1: t.Y[i + sp.rs], text: cleanCell(grid[i][j] || '') });
+  }
+  return out;
 }
 async function ocrCells(cv, t, opts, done, total) {
   const worker = await getWorker(opts.lang), saved = ocr.onProgress; ocr.onProgress = null;
@@ -652,6 +853,21 @@ const useAiOcr = opts => opts.engine !== 'tess' && (opts.aiMode === 'full' || op
 
 /* Hình/biểu đồ/ảnh chụp trong TRANG QUÉT: ô lưới 12px "hoạt động" nếu có nhiều màu hoặc nhiều cạnh nét (bóng đổ mịn, nền giấy thì không);
    gom thành mảng; mảng nào ít được chữ OCR phủ lên (≤12% diện tích) và đủ lớn thì là hình. Chữ do OCR đọc ra bên trong hình (nhãn biểu đồ) bị bỏ. */
+/* Ảnh chụp có nền ngoài tờ giấy (chăn, bàn…): hoa văn bị đọc thành vài chữ rác ngoài rìa. Bỏ các dòng ngắn, độ tin cậy thấp nằm ngoài vùng chữ chắc chắn. */
+function dropEdgeJunk(paras, W, H) {
+  const lt = x => (x || '').replace(/[^\p{L}\p{N}]/gu, '').length, gw = paras.flatMap(p => p.lines || []).flatMap(l => l.words || []).filter(w => w.confidence >= 90 && lt(w.text) >= 3);
+  if (gw.length < 30) return 0;
+  const xs0 = gw.map(w => w.bbox.x0).sort((a, b) => a - b), xs1 = gw.map(w => w.bbox.x1).sort((a, b) => a - b), ys1 = gw.map(w => w.bbox.y1).sort((a, b) => a - b);
+  const x0 = xs0[Math.floor(gw.length * 0.02)], x1 = xs1[Math.floor(gw.length * 0.98)], y1 = ys1[Math.floor(gw.length * 0.99)]; let n = 0;   // vùng chữ chắc chắn (từ độ tin cậy ≥90)
+  const junk = bb => bb.x1 < x0 - W * 0.01 || bb.x0 > x1 + W * 0.01 || bb.y0 > y1 + H * 0.03;
+  for (const p of paras) {
+    p.lines = (p.lines || []).filter(l => {
+      if (l.words) { const keep = l.words.filter(w => !(w.confidence < 75 && lt(w.text) <= 4 && junk(w.bbox))); n += l.words.length - keep.length; l.words = keep; if (!keep.length) return false; }
+      const out = l.confidence < 70 && lt(l.text) < 8 && junk(l.bbox); if (out) n++; return !out;
+    });
+  }
+  return n;
+}
 async function findFigures(src, paras, tables) {
   const w = src.width, h = src.height, C = 12, gw = Math.ceil(w / C), gh = Math.ceil(h / C);
   const d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, act = new Uint8Array(gw * gh);
@@ -662,23 +878,23 @@ async function findFigures(src, paras, tables) {
       if (Math.max(r, g, b) - Math.min(r, g, b) > 45) col++;
       const j = i + 4, k = i + w * 4; if (x + 1 < w && y + 1 < h && Math.abs(r - d[j]) + Math.abs(g - d[j + 1]) + Math.abs(b - d[j + 2]) + Math.abs(r - d[k]) + Math.abs(g - d[k + 1]) + Math.abs(b - d[k + 2]) > 130) edge++;
     }
-    act[cy * gw + cx] = col > n * 0.3 || edge > n * 0.1 ? 1 : 0;
+    act[cy * gw + cx] = col > n * 0.3 ? 2 : edge > n * 0.1 ? 1 : 0;   // 2 = nhiều màu (logo, con dấu, ảnh)
   }
   const words = []; paras.forEach(p => (p.lines || []).forEach(l => (l.words || []).forEach(wd => { if (wd.confidence >= 50 && (wd.text || '').replace(/[^\p{L}\p{N}]/gu, '').length >= 2) words.push(wd.bbox); })));
   const lab = new Int32Array(gw * gh), out = []; let n = 0;
   for (let s0 = 0; s0 < act.length; s0++) {
     if (!act[s0] || lab[s0]) continue;
-    n++; const st = [s0]; lab[s0] = n; let a0 = gw, a1 = 0, b0 = gh, b1 = 0, cells = 0;
+    n++; const st = [s0]; lab[s0] = n; let a0 = gw, a1 = 0, b0 = gh, b1 = 0, cells = 0, colCells = 0;
     while (st.length) {
-      const c = st.pop(), cx = c % gw, cy = (c / gw) | 0; cells++;
+      const c = st.pop(), cx = c % gw, cy = (c / gw) | 0; cells++; if (act[c] === 2) colCells++;
       if (cx < a0) a0 = cx; if (cx > a1) a1 = cx; if (cy < b0) b0 = cy; if (cy > b1) b1 = cy;
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue; const k = ny * gw + nx; if (act[k] && !lab[k]) { lab[k] = n; st.push(k); } }
     }
     const x0 = a0 * C, y0 = b0 * C, x1 = Math.min(w, (a1 + 1) * C), y1 = Math.min(h, (b1 + 1) * C), bw = x1 - x0, bh = y1 - y0, area = bw * bh;
-    if (bw < 90 || bh < 70 || area < w * h * 0.02 || cells * C * C < area * 0.3) continue;
+    if (bw < 60 || bh < 50 || area < w * h * 0.004 || cells * C * C < area * 0.3) continue;   // ≥0.4% trang: giữ cả logo, con dấu, chữ ký
     if (bw > w * 0.92 && bh > h * 0.85) continue;                                  // cả trang (nền, viền): không phải hình
     let tcov = 0; for (const bb of words) { const ox = Math.min(bb.x1, x1) - Math.max(bb.x0, x0), oy = Math.min(bb.y1, y1) - Math.max(bb.y0, y0); if (ox > 0 && oy > 0) tcov += ox * oy; }
-    if (tcov > area * 0.12) continue;                                               // chủ yếu là chữ
+    if (tcov > area * (colCells / cells > 0.4 ? 0.4 : 0.12)) continue;              // chủ yếu là chữ (vùng nhiều màu như logo thì dung sai cao hơn: OCR hay đọc ra vài chữ rác trong logo)
     if ((tables || []).some(t => Math.min(t.x1, x1) - Math.max(t.x0, x0) > 0.5 * bw && Math.min(t.y1, y1) - Math.max(t.y0, y0) > 0.5 * bh)) continue;
     out.push({ x0, y0, x1, y1 });
   }
@@ -708,6 +924,7 @@ async function ocrCanvas(cv, opts) {
   const paras = opts.clean && (data.blocks || []).length ? data.blocks.filter(b => !junkBlock(b)).flatMap(b => b.paragraphs || []) : allParas;
   if (gray && opts.lang && /vie/.test(opts.lang)) await rereadBigLines(worker, paras, gray);
   if (gray) detectBullets(paras, gray);
+  dropEdgeJunk(paras, cv.width, cv.height);
   annotateWords(paras, gray || cv);
   let lines = ocrLines(paras, opts.clean);
   if (opts.clean) { // van an toàn: nếu lọc làm mất >15% chữ so với không lọc thì coi là lọc quá tay → giữ bản không lọc
@@ -726,7 +943,6 @@ async function ocrCanvas(cv, opts) {
       }
     } catch (e) { console.warn('dò hình:', e.message); }
   }
-  if (gray) gray.width = gray.height = 0;
   const lo = { rich: opts.layout, keepBr: opts.keepBr, boldCaps: true, body: median(lines.map(l => median(l.segs.map(sg => sg.sz || 0).filter(Boolean)) || 0).filter(Boolean)) };
   const lay = ls => ls.length ? layoutToMd(ls, cv.width, lo) : '';
   let md;
@@ -738,10 +954,18 @@ async function ocrCanvas(cv, opts) {
     for (const t of tables) {
       const cy = l => (l.y0 + l.y1) / 2, before = rest.filter(l => cy(l) < t.y0); rest = rest.filter(l => cy(l) >= t.y0);
       parts.push(lay(before));
-      parts.push(gridToMd(t, await ocrCells(cv, t, opts, done, total))); done += t.cells.length;
+      let tmd = null, twRef = null;
+      const rowH = t.Y.slice(1).map((y, i) => y - t.Y[i]).sort((a, b) => a - b), medRowH = rowH[rowH.length >> 1] || 0;
+      if (opts.tableWords !== false && !window.__noTW && t.nr >= 2 && t.nc >= 2 && t.nc <= 16 && medRowH >= 28) { // ô đủ lớn (ảnh chụp, bảng thưa); bảng nhỏ/dày nhiều cột giữ cách đọc từng ô vì đo thấy chính xác hơn // cách mới: một lượt OCR cả bảng; lỗi/quá ít chữ thì quay về đọc từng ô
+        try { const tw = await ocrTableWords(gray || cv, t, opts); twRef = tw; if (tw && tw.words.length >= Math.max(6, t.nr)) { let cl = tableFromWords(t, tw.words); if (cl && cl.some(c => c.text)) { if (opts.tablePasses !== 1) { try { const tw2 = await ocrTableWords(gray || cv, t, opts, 1.5); const cl2 = tw2 && tableFromWords(t, tw2.words); if (cl2) { cl = mergeCellPasses(cl, cl2); if (tw2.canvas) tw2.canvas.width = tw2.canvas.height = 0; } } catch (e) { console.warn('lượt 2:', e.message); } } await refineNumericCells(tw, cl, opts); await refineWeakCells(cv, cl, opts); tmd = gridToMd({ ...t, cells: cl }, cl.map(c => c.text)); } } } catch (e) { console.warn('bảng theo chữ:', e.message); }
+      }
+      if (tmd === null && twRef) { /* giữ để giải phóng bên dưới */ }
+      if (twRef && twRef.canvas) twRef.canvas.width = twRef.canvas.height = 0;
+      parts.push(tmd || gridToMd(t, await ocrCells(cv, t, opts, done, total))); done += t.cells.length;
     }
     parts.push(lay(rest)); md = parts.filter(Boolean).join('\n\n');
   }
+  if (gray) gray.width = gray.height = 0;
   const hs = lines.map(l => l.y1 - l.y0).filter(h => h > 0);
   return { md, conf: data.confidence, tables: tables.length, textH: hs.length >= 3 ? median(hs) : null };
 }
@@ -964,20 +1188,23 @@ async function convertPdf(file, ctx) {
     if (opts.ocrMode !== 'force') {
       const tc = await page.getTextContent();
       let pg = null, tbls = [];
-      if (opts.keepImg) { try { pg = await pdfRenderPage(page); if (opts.tables) tbls = TBL.detect(pg.cv).filter(t => t.nr >= 2 && t.nc >= 2); } catch (e) { console.warn('dựng trang PDF:', e.message); pg = null; } }
+      if (opts.keepImg) { try { pg = await pdfRenderPage(page); if (opts.tables) tbls = TBL.detect(pg.cv, { cov: 0.8 }).filter(t => t.nr >= 2 && t.nc >= 2); } catch (e) { console.warn('dựng trang PDF:', e.message); pg = null; } }
       const inTbl = i => pg && tbls.some(t => { const cx = i.x * pg.sc + i.w * pg.sc / 2, cy = (i.base - i.sz * 0.3) * pg.sc; return cx >= t.x0 - 2 && cx <= t.x1 + 2 && cy >= t.y0 - 2 && cy <= t.y1 + 2; });
       const pl = await pdfPageLines(page, tc, pg, tbls.length ? inTbl : null);
+      const tblExt = [];
       if (pg) {
         try { pl.lines.push(...await pdfPageImages(page, pg)); } catch (e) { console.warn('hình PDF:', e.message); }
-        for (const t of tbls) { // bảng có đường kẻ: dựng từ lưới, điền chữ của lớp chữ vào từng ô
-          const all = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ s: i.str, x: (i.transform[4] - page.view[0]) * pg.sc, y: (page.view[3] - i.transform[5]) * pg.sc, w: i.width * pg.sc })).filter(i => i.x + i.w / 2 >= t.x0 - 2 && i.x + i.w / 2 <= t.x1 + 2 && i.y >= t.y0 - 2 && i.y <= t.y1 + 6);
-          const texts = t.cells.map(c => { const mine = all.filter(i => i.x + i.w / 2 >= c.x0 && i.x + i.w / 2 <= c.x1 && i.y > c.y0 && i.y <= c.y1 + 4).sort((p, q) => Math.abs(p.y - q.y) > 4 ? p.y - q.y : p.x - q.x); return mine.map(i => i.s.trim()).join(' ').replace(/\s+/g, ' '); });
-          pl.lines.push({ y0: t.y0 / pg.sc, y1: t.y1 / pg.sc, raw: gridToMd(t, texts) });
+        for (const t of tbls) { // bảng có đường kẻ: lưới từ ảnh trang + chữ của lớp chữ → ô gộp suy ra từ chữ và đường kẻ
+          const ws = tc.items.filter(i => i.str && i.str.trim()).map(i => { const hh = (Math.hypot(i.transform[0], i.transform[1]) || i.height || 10) * pg.sc, base = (page.view[3] - i.transform[5]) * pg.sc; return { t: i.str.trim(), x0: (i.transform[4] - page.view[0]) * pg.sc, x1: (i.transform[4] - page.view[0] + i.width) * pg.sc, y0: base - hh * 0.8, y1: base + hh * 0.2 }; })
+            .filter(w => (w.x0 + w.x1) / 2 >= t.x0 - 2 && (w.x0 + w.x1) / 2 <= t.x1 + 2 && (w.y0 + w.y1) / 2 >= t.y0 - 2 && (w.y0 + w.y1) / 2 <= t.y1 + 4);
+          const cl = tableFromLineCells(t, ws);
+          pl.lines.push({ y0: t.y0 / pg.sc, y1: t.y1 / pg.sc, raw: cl && cl.some(c => c.text) ? gridToMd({ ...t, cells: cl }, cl.map(c => c.text), { html: true, sz: Math.round(median(ws.map(w => w.y1 - w.y0)) / pg.sc * 2) / 2 }) : '' });
+          tblExt.push([t.x0 / pg.sc, t.x1 / pg.sc]);
         }
         pg.cv.width = pg.cv.height = 0;
       }
       if (pl.fam) famVotes[pl.fam] = (famVotes[pl.fam] || 0) + 1;
-      if (pl.lines.length) { const tx = pl.lines.filter(l => l.segs); if (tx.length) { metaTop.push(Math.min(...tx.map(l => l.y0))); metaBot.push(pl.H - Math.max(...tx.map(l => l.y1))); const xs0 = tx.flatMap(l => l.segs.map(q => q.x0)).sort((a, b) => a - b); metaL.push(xs0[Math.floor(xs0.length * 0.1)]); const xs1 = tx.flatMap(l => l.segs.map(q => q.x1)).sort((a, b) => a - b); metaR.push(pl.W - xs1[Math.floor(xs1.length * 0.95)]); } }
+      if (pl.lines.length) { const tx = pl.lines.filter(l => l.segs && l.segs.length); const extL = [...tblExt.map(e => e[0]), ...pl.lines.filter(l => l.img).map(l => l.img.x0)], extR = [...tblExt.map(e => e[1]), ...pl.lines.filter(l => l.img).map(l => l.img.x1)]; if (tx.length || extL.length) { const ys = [...tx.map(l => l.y0), ...pl.lines.filter(l => l.raw || l.img).map(l => l.y0)]; if (ys.length) metaTop.push(Math.min(...ys)); const xs0 = tx.flatMap(l => l.segs.map(q => q.x0)).sort((a, b) => a - b), xs1 = tx.flatMap(l => l.segs.map(q => q.x1)).sort((a, b) => a - b); metaL.push(Math.min(xs0.length ? xs0[Math.floor(xs0.length * 0.1)] : 1e9, ...extL)); metaR.push(pl.W - Math.max(xs1.length ? xs1[Math.floor(xs1.length * 0.95)] : 0, ...extR)); } }
       metaBody.push(pl.body); metaPage = { w: pl.W, h: pl.H };
       md = layoutToMd(pl.lines, pl.W, { rich: opts.layout, keepBr: opts.keepBr, body: pl.body, pt: true });
     }
@@ -1444,18 +1671,21 @@ function buildDocx(md, pics, meta) {
     const plain = t.hasAttribute('data-plain');
     const n = Math.max(...rows.map(r => r.children.length));
     const ws = (t.getAttribute('data-widths') || '').split(',').map(Number).filter(Boolean);
-    const bd = plain ? none : border;
+    const bd = plain ? none : border, tsz = n >= 10 ? BODY_PT * 0.78 : n >= 7 ? BODY_PT * 0.88 : 0;
+    const ws2 = plain && ws.length === n ? ws : Array(n).fill(100 / n), sum2 = ws2.reduce((x, y) => x + y, 0), need = Array(n).fill(0);
+    rows.forEach(tr => [...tr.children].forEach((c, i) => { const tok = c.textContent.split(/\s+/).reduce((m, x) => Math.max(m, x.length), 0); need[i] = Math.max(need[i] || 0, Math.ceil(tok * (tsz || BODY_PT) * 0.6 * 20 + 170)); }));
+    const tw = fitColumns(ws2.map(x => Math.max(300, Math.round(x / sum2 * TEXTW))), need);
     return [new D.Table({
-      width: { size: 100, type: D.WidthType.PERCENTAGE },
+      width: { size: tw.reduce((x, y) => x + y, 0), type: D.WidthType.DXA }, columnWidths: tw, layout: D.TableLayoutType.FIXED,
       borders: { top: bd, bottom: bd, left: bd, right: bd, insideHorizontal: bd, insideVertical: bd },
       rows: rows.map(tr => new D.TableRow({
         tableHeader: !plain && !!tr.querySelector('th'),
         children: [...tr.children].map((c, i) => new D.TableCell({
-          width: { size: plain && ws.length === n ? ws[i] : Math.floor(100 / n), type: D.WidthType.PERCENTAGE },
+          width: { size: tw[i] || Math.floor(TEXTW / n), type: D.WidthType.DXA },
           shading: c.tagName === 'TH' ? { type: D.ShadingType.CLEAR, fill: 'EDEDED' } : undefined,
           borders: plain ? { top: none, bottom: none, left: none, right: none } : undefined,
           margins: { top: plain ? 0 : 40, bottom: plain ? 0 : 40, left: 80, right: 80 },
-          children: [new D.Paragraph({ children: inline(c, { ...(c.tagName === 'TH' ? { b: true } : {}), imgW: TEXTW / 15 * ((plain && ws.length === n ? ws[i] : 100 / n) / 100) - 14 }), alignment: ALIGN[c.getAttribute('align')], spacing: c.querySelector('img[data-img]') ? { after: 0, line: 240, lineRule: D.LineRuleType.AUTO } : plain ? { after: 0 } : undefined })],
+          children: [new D.Paragraph({ children: inline(c, { ...(c.tagName === 'TH' ? { b: true } : {}), ...(tsz ? { sz: tsz } : {}), imgW: (tw[i] || TEXTW / n) / 15 - 12 }), alignment: ALIGN[c.getAttribute('align')], spacing: c.querySelector('img[data-img]') ? { after: 0, line: 240, lineRule: D.LineRuleType.AUTO } : plain ? { after: 0 } : undefined })],
         })),
       })),
     }), new D.Paragraph({ children: [] })];
