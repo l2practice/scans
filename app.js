@@ -1317,6 +1317,7 @@ async function convertPdf(file, ctx) {
       if (r.conf != null) { confSum += r.conf; confN++; if (r.conf < 70) lowPages.push(n); }
     }
     page.cleanup();
+    md = SCANCLEAN.strip(md);
     parts.push(`<!-- Trang ${n} -->\n\n${md}`.trim());
   }
   let info = `${pdf.numPages} trang`;
@@ -1366,7 +1367,7 @@ async function convertImage(file, ctx) {
   ocr.onProgress = null; cv.width = cv.height = 0; bmp2.close && bmp2.close();
   const ai = r.conf == null;
   return {
-    md: r.md,
+    md: SCANCLEAN.strip(r.md),
     info: ai ? `Ảnh · OCR bằng AI (${opts.engine === 'gemini' ? 'Gemini' : 'Claude'})` : `Ảnh OCR · độ tin cậy ~${Math.round(r.conf)}%` + (r.tables ? ` · ${r.tables} bảng` : '') + (r.upscaled ? ` · chữ nhỏ, phóng x${r.upscaled}` : ''),
     warn: !r.md.trim() ? 'Không nhận dạng được chữ.' : (!ai && opts.kind === 'free' ? 'Ghi chú/sơ đồ viết tay: Tesseract không đọc được chữ viết tay – hãy chọn công cụ AI trong Tuỳ chọn.' : (!ai && r.conf < 70 ? 'OCR kém tin cậy – hãy soát lại kỹ (hoặc dùng chế độ AI).' : '')),
     pics: pic ? [pic] : null, isOcr: true,
