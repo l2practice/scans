@@ -1176,9 +1176,34 @@ async function pdfPageImages(page, pg) { // → [{y0,y1,img:{id,x0,x1,w,h}}] đ�
   return out;
 }
 
+/* Đầu/chân trang lặp lại (ý của Luka-Loop running_heads): hàng trên cùng (≤14% trang) và dưới cùng (≥88%) có cùng chữ (số → #) ở ≥2 trang khác trong ±8 trang, cùng độ cao ±3pt.
+   Hàng toàn số (số trang) giữ phép thử "phải đổi giữa các trang" – nhãn số giống hệt nhau không tính. Trả về Map trang → [base y] của các hàng cần bỏ. */
+async function pdfRunningHeads(pdf) {
+  const N = pdf.numPages, rows = {};
+  if (N < 3 || N > 600) return new Map();
+  for (let n = 1; n <= N; n++) {
+    const page = await pdf.getPage(n), tc = await page.getTextContent(), [vx0, vy0, vx1, vy1] = page.view, H = vy1 - vy0;
+    const its = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ s: i.str.trim(), x: i.transform[4], b: H - (i.transform[5] - vy0) })).sort((a, b) => a.b - b.b || a.x - b.x);
+    const rs = [];
+    for (const it of its) { const r = rs[rs.length - 1]; if (r && Math.abs(r.b - it.b) <= 3) r.t.push(it); else rs.push({ b: it.b, t: [it] }); }
+    const pick = []; const top = rs.filter(r => r.b <= H * 0.14).slice(0, 2), bot = rs.filter(r => r.b >= H * 0.88).slice(-2);
+    for (const r of [...top, ...bot]) { const raw = r.t.sort((a, b) => a.x - b.x).map(q => q.s).join(' ').replace(/\s+/g, ' '); if (raw.split(' ').length > 16) continue; pick.push({ b: r.b, raw, key: raw.replace(/\d+/g, '#') }); }
+    rows[n] = pick; page.cleanup();
+  }
+  const out = new Map();
+  for (let n = 1; n <= N; n++) for (const r of rows[n]) {
+    const same = []; for (let m = Math.max(1, n - 8); m <= Math.min(N, n + 8); m++) if (m !== n) { const q = rows[m].find(x => x.key === r.key && Math.abs(x.b - r.b) <= 3); if (q) same.push(q); }
+    if (same.length < 2) continue;
+    if (r.key.replace(/[^A-Za-zÀ-ỹ]/g, '').length < 3 && same.every(q => q.raw === r.raw)) continue;
+    (out.get(n) || out.set(n, []).get(n)).push(r.b);
+  }
+  return out;
+}
+
 async function convertPdf(file, ctx) {
   const { opts, progress } = ctx;
   const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const heads = opts.dropHeads !== false && opts.ocrMode !== 'force' ? await pdfRunningHeads(pdf).catch(() => new Map()) : new Map(); let nHeads = 0;
   const parts = [], pagePics = {}, ocrList = [], badLayer = [], famVotes = {}, metaTop = [], metaBot = [], metaL = [], metaR = [], metaBody = []; let metaPage = null; let ocrPages = 0, confSum = 0, confN = 0, lowPages = [], nTables = 0;
   for (let n = 1; n <= pdf.numPages; n++) {
     const base = (n - 1) / pdf.numPages, span = 1 / pdf.numPages;
@@ -1190,7 +1215,8 @@ async function convertPdf(file, ctx) {
       let pg = null, tbls = [];
       if (opts.keepImg) { try { pg = await pdfRenderPage(page); if (opts.tables) tbls = TBL.detect(pg.cv, { cov: 0.8 }).filter(t => t.nr >= 2 && t.nc >= 2); } catch (e) { console.warn('dựng trang PDF:', e.message); pg = null; } }
       const inTbl = i => pg && tbls.some(t => { const cx = i.x * pg.sc + i.w * pg.sc / 2, cy = (i.base - i.sz * 0.3) * pg.sc; return cx >= t.x0 - 2 && cx <= t.x1 + 2 && cy >= t.y0 - 2 && cy <= t.y1 + 2; });
-      const pl = await pdfPageLines(page, tc, pg, tbls.length ? inTbl : null);
+      const hb = heads.get(n) || [], isHead = hb.length ? (i => hb.some(b => Math.abs(i.base - b) <= 3)) : null; if (hb.length) nHeads++;
+      const pl = await pdfPageLines(page, tc, pg, tbls.length || isHead ? (i => (tbls.length && inTbl(i)) || (isHead && isHead(i))) : null);
       const tblExt = [];
       if (pg) {
         try { pl.lines.push(...await pdfPageImages(page, pg)); } catch (e) { console.warn('hình PDF:', e.message); }
@@ -1236,6 +1262,7 @@ async function convertPdf(file, ctx) {
   const text = parts.join('\n\n');
   const body = text.replace(/<!--.*?-->/g, '').trim();
   if (nTables) info += ` · ${nTables} bảng`;
+  if (nHeads) info += ` · bỏ đầu/chân trang lặp ở ${nHeads} trang`;
   if (badLayer.length) info += ` · trang ${badLayer.join(', ')} lỗi mã hoá chữ → đã OCR lại`;
   const mdn = a => { const v = a.filter(x => isFinite(x)).sort((p, q) => p - q); return v.length ? v[v.length >> 1] : 0; }, famTop = Object.entries(famVotes).sort((a, b) => b[1] - a[1])[0];
   const meta = opts.keepImg && metaPage && metaBody.length ? { w: metaPage.w, h: metaPage.h, font: famTop ? famTop[0] : '', size: mdn(metaBody), mt: Math.max(20, mdn(metaTop) - 4), mb: Math.max(36, Math.min(72, mdn(metaTop) - 4)), ml: Math.max(20, mdn(metaL) - 2), mr: Math.max(20, mdn(metaR) - 2) } : null;
@@ -1816,7 +1843,7 @@ function toPlainMd(md) { // Markdown thuần: bỏ thẻ HTML bố cục, bảng
 const items = []; let running = false, uid = 0;
 const getOpts = () => ({
   ocrMode: $('#ocrMode').value, lang: $('#lang').value, pre: $('#pre').checked, keepBr: $('#keepBr').checked,
-  tables: $('#tables').checked, keepImg: $('#keepImg').checked, aiMode: $('#aiMode').value, clean: $('#clean').checked, kind: $('#docKind').value, embed: $('#embed').checked, engine: $('#engine').value, layout: $('#layout').checked, aiKey: $('#aiKey').value.trim(), aiModel: $('#aiModel').value.trim(),
+  tables: $('#tables').checked, keepImg: $('#keepImg').checked, dropHeads: $('#dropHeads').checked, aiMode: $('#aiMode').value, clean: $('#clean').checked, kind: $('#docKind').value, embed: $('#embed').checked, engine: $('#engine').value, layout: $('#layout').checked, aiKey: $('#aiKey').value.trim(), aiModel: $('#aiModel').value.trim(),
 });
 const curFmt = () => $('#fmt').value;
 
