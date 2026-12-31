@@ -116,8 +116,22 @@
     const k = Math.min(1, 2600 / Math.max(c.width, c.height)); let img = c; if (k < 1) { img = mk(c.width * k, c.height * k); img.getContext('2d').drawImage(c, 0, 0, img.width, img.height); }
     const worker = await getWorker(lang), saved = ocr.onProgress; ocr.onProgress = null; let data;
     try { await worker.setParameters({ tessedit_pageseg_mode: '6' }); ({ data } = await worker.recognize(img)); } finally { ocr.onProgress = saved; if (img !== c) img.width = 0; }
+<<<<<<< HEAD
+    const lines = (data.blocks || []).flatMap(b => b.paragraphs || []).flatMap(p => p.lines || []), out = [], viet = /vie/.test(lang) && typeof viReady === 'function' && viReady();
+    if (viet && typeof viWordsReady === 'function') viWordsReady();
+    for (const l of lines) {
+      const ws = (l.words || []).filter(w => (w.text || '').trim() && w.bbox && !((w.confidence != null && w.confidence < 20) && !/[\p{L}\p{N}]{3}/u.test(w.text))).sort((a, b) => a.bbox.x0 - b.bbox.x0), toks = ws.map(w => w.text.trim());
+      if (viet) { // 1) sửa âm tiết vô nghĩa (ứng viên duy nhất); 2) cụm mất dấu hoàn toàn khớp đúng một từ ghép ("dan toc" → "dân tộc")
+        toks.forEach((t, i) => { try { toks[i] = VI.autoCorrect(t).text; } catch { } });
+        const nv = toks.filter(t => /[^\x00-\x7f]/.test(t)).length, ctxOk = nv >= 2 && nv >= toks.length * 0.3;
+        for (const h of VI.asciiPairSeq(toks, null, toks.map(t => VI.asciiEligible(t, ctxOk)))) h.fixed.forEach((f, j) => { toks[h.i + j] = f; });
+      }
+      ws.forEach((w, i) => out.push({ t: toks[i], x0: w.bbox.x0 / k, y0: w.bbox.y0 / k, x1: w.bbox.x1 / k, y1: w.bbox.y1 / k }));
+    }
+=======
     const ws = (data.blocks || []).flatMap(b => b.paragraphs || []).flatMap(p => p.lines || []).flatMap(l => l.words || []), out = [], vi = /vie/.test(lang) && typeof viReady === 'function' && viReady();
     for (const w of ws) { let t = (w.text || '').trim(); if (!t || !w.bbox || (w.confidence != null && w.confidence < 20 && !/[\p{L}\p{N}]{3}/u.test(t))) continue; if (vi) { try { t = VI.autoCorrect(t).text; } catch { } } out.push({ t, x0: w.bbox.x0 / k, y0: w.bbox.y0 / k, x1: w.bbox.x1 / k, y1: w.bbox.y1 / k }); }
+>>>>>>> origin/main
     return out;
   }
   async function renderPage(p, maxSide, filter) { const full = await fullCanvas(p), w = SCN.warp(full, p.quad, maxSide); full.width = 0; const o = SCN.enhance(w, filter); w.width = 0; return o; }
