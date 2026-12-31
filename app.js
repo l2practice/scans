@@ -1335,8 +1335,14 @@ async function convertPdf(file, ctx) {
 }
 
 /* ================= Ảnh ================= */
+// Tài liệu gần như không có chữ có dấu tiếng Việt (< 4% từ) mà đủ dài → coi là tiếng Anh
+const VI_DIAC = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
+function looksEnglish(md) {
+  const toks = md.replace(/<[^>]+>/g, ' ').match(/\p{L}{2,}/gu) || []; if (toks.length < 25) return false;
+  return toks.filter(t => VI_DIAC.test(t)).length / toks.length < 0.04;
+}
 async function convertImage(file, ctx) {
-  const { opts, progress } = ctx;
+  let { opts } = ctx; const { progress } = ctx;
   progress(0.02, 'Đang đọc ảnh…');
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
   const m = Math.max(bmp.width, bmp.height);
@@ -1352,6 +1358,8 @@ async function convertImage(file, ctx) {
       const w = SCN.warp(cv, q, 3600), gw = w.getContext('2d', { willReadFrequently: true }), n = Math.max(w.width, w.height) < 1800 ? Math.min(2, 1800 / Math.max(w.width, w.height)) : 1;
       cv.width = Math.round(w.width * n); cv.height = Math.round(w.height * n); const g2 = cv.getContext('2d', { willReadFrequently: true }); g2.fillStyle = '#fff'; g2.fillRect(0, 0, cv.width, cv.height); g2.imageSmoothingQuality = 'high'; g2.drawImage(w, 0, 0, cv.width, cv.height);
       src = el('canvas'); src.width = w.width; src.height = w.height; src.getContext('2d').drawImage(w, 0, 0); w.width = w.height = 0; straight = true;
+      // đã nắn: chuẩn hoá nền (bỏ bóng đổ/ô tô xám nhẹ) rồi để Tesseract tự nhị phân hoá; ngưỡng thích nghi của preprocess dễ làm hỏng ô tô xám
+      const en = SCN.enhance(cv, 'gray'); cv.getContext('2d').drawImage(en, 0, 0, cv.width, cv.height); en.width = en.height = 0; opts = { ...opts, pre: false };
     }
   }
   let pic = null;
@@ -1375,11 +1383,17 @@ async function convertImage(file, ctx) {
       if (r2.conf != null && r2.conf >= r.conf) r = { ...r2, upscaled: Math.round(k2 * 10) / 10 };
     }
   }
+  let langNote = '';
+  if (!useAiOcr(opts) && /vie/.test(opts.lang || '') && /eng/.test(opts.lang || '') && looksEnglish(r.md)) { // tài liệu tiếng Anh: mô hình vie "bịa" dấu → đọc lại chỉ với eng, giữ bản tốt hơn
+    progress(0.85, 'Nhận ra tài liệu tiếng Anh – đọc lại bằng mô hình tiếng Anh…');
+    const r3 = await ocrCanvas(cv, { ...opts, lang: 'eng' });
+    if (r3.md.trim() && r3.md.length >= r.md.length * 0.6) { /* độ tin cậy 2 mô hình không so được với nhau (mô hình vie tự tin cả khi bịa dấu) → chỉ cần đủ chữ */ r = { ...r3, upscaled: r.upscaled }; langNote = ' · tiếng Anh'; }
+  }
   ocr.onProgress = null; cv.width = cv.height = 0; bmp2.close && bmp2.close(); if (src !== bmp) bmp.close && bmp.close();
   const ai = r.conf == null;
   return {
     md: SCANCLEAN.strip(r.md),
-    info: ai ? `Ảnh · OCR bằng AI (${opts.engine === 'gemini' ? 'Gemini' : 'Claude'})` : `Ảnh OCR · độ tin cậy ~${Math.round(r.conf)}%` + (straight ? ' · đã nắn thẳng trang' : '') + (r.tables ? ` · ${r.tables} bảng` : '') + (r.upscaled ? ` · chữ nhỏ, phóng x${r.upscaled}` : ''),
+    info: ai ? `Ảnh · OCR bằng AI (${opts.engine === 'gemini' ? 'Gemini' : 'Claude'})` : `Ảnh OCR · độ tin cậy ~${Math.round(r.conf)}%` + (straight ? ' · đã nắn thẳng trang' : '') + langNote + (r.tables ? ` · ${r.tables} bảng` : '') + (r.upscaled ? ` · chữ nhỏ, phóng x${r.upscaled}` : ''),
     warn: !r.md.trim() ? 'Không nhận dạng được chữ.' : (!ai && opts.kind === 'free' ? 'Ghi chú/sơ đồ viết tay: Tesseract không đọc được chữ viết tay – hãy chọn công cụ AI trong Tuỳ chọn.' : (!ai && r.conf < 70 ? 'OCR kém tin cậy – hãy soát lại kỹ (hoặc dùng chế độ AI).' : '')),
     pics: pic ? [pic] : null, isOcr: true,
   };
@@ -2057,6 +2071,7 @@ function renderItem(it) {
     dlRev: el('button', { onclick: () => reviewIt(it) }, ...ib('search', 'AI soát chỗ có thể lỗi')),
     dlFix: el('button', { onclick: () => polish(it) }, ...ib('wand', 'AI sửa lỗi OCR')),
     dlImg: el('button', { title: 'Lưu ảnh gốc vào thư viện ảnh (điện thoại) hoặc tải về (máy tính)', onclick: () => saveToPhotos(it.srcFiles) }, ...ib('save', 'Lưu ảnh gốc')),
+    dlScan: el('button', { title: 'Mở trình quét: nắn thẳng trang, lọc màu, xuất file PDF scan (có thể kèm lớp chữ để tìm kiếm)', onclick: () => window.scnAddShots && window.scnAddShots(it.srcFiles) }, ...ib('file', 'Lưu bản scan PDF')),
     review: el('div', { class: 'hidden' }),
     sum: el('div', { class: 'hidden' }),
     hint: el('div', { class: 'msg' }, 'Chỉ chữ thuần – định dạng (căn lề, bảng, in đậm…) vẫn được giữ khi tải Word/Markdown. Không sửa xuyên qua nhiều ô bảng; cần xem ký hiệu bố cục thì mở tab "Markdown + bố cục".'),
@@ -2076,7 +2091,7 @@ function renderItem(it) {
   const manageSection = el('section', { class: 'side-section manage-section' },
     el('h3', {}, ...ib('sliders', 'Chỉnh sửa & quản lý')),
     el('div', { class: 'side-actions' },
-      ...(it.srcFiles ? [it.ui.dlImg] : []),
+      ...(it.srcFiles ? [it.ui.dlImg, it.ui.dlScan] : []),
       el('button', { onclick: () => { it.status = 'wait'; it.error = ''; sync(it); runQueue(); } }, ...ib('refresh', 'Chuyển lại')),
       el('button', { class: 'danger', onclick: () => { if (it.ui.sourceUrl) URL.revokeObjectURL(it.ui.sourceUrl); items.splice(items.indexOf(it), 1); it.node.remove(); summary(); } }, ...ib('trash', 'Xoá'))));
   const exportPanel = el('section', { class: 'export-panel' },
