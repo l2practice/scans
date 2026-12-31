@@ -2033,7 +2033,7 @@ function renderItem(it) {
   ta.addEventListener('input', () => onPlainInput(it));
   taMd.addEventListener('input', () => { it.md = fromEdit(taMd.value); it.plain = plainMap(it.md); ta.value = it.plain.text; refreshPreview(it); showNd(it); });
   const pv = el('div', { class: 'pv preview-doc hidden' });
-  const tabTx = el('button', { class: 'on', onclick: () => tab('text') }, ...ib('file', 'Văn bản (sửa được)'));
+  const tabTx = el('button', { class: 'on', onclick: () => tab('text') }, ...ib('file', 'Văn bản'));
   const tabPv = el('button', { onclick: () => tab('pv') }, ...ib('eye', 'Xem trước'));
   const tabAdv = el('button', { onclick: () => tab('md') }, ...ib('code', 'Markdown + bố cục'));
   const sourceImage = el('img', { class: 'source-image', alt: 'Ảnh gốc' });
@@ -2077,35 +2077,32 @@ function renderItem(it) {
     hint: el('div', { class: 'msg' }, 'Chỉ chữ thuần – định dạng (căn lề, bảng, in đậm…) vẫn được giữ khi tải Word/Markdown. Không sửa xuyên qua nhiều ô bảng; cần xem ký hiệu bố cục thì mở tab "Markdown + bố cục".'),
   };
   it.ui.prog.append(it.ui.bar);
-  const quickPanel = el('section', { class: 'quick-panel quick-export' },
-    el('h3', {}, ...ib('download', 'Tải nhanh')),
-    el('div', { class: 'quick-actions' }, it.ui.cpTxt, it.ui.dlMdRaw, it.ui.dlMdFmt));
-  const viewPanel = el('section', { class: 'quick-panel quick-view' },
-    el('h3', {}, ...ib('eye', 'Chế độ xem')),
-    el('div', { class: 'tabs view-tabs' }, tabTx, tabPv, tabAdv, sourceBtn));
+  // Giao diện gọn: một hàng việc chính + mục "Khác" gập lại cho phần còn lại
+  const wordGoal = () => { try { return ND.analyze(it.md).hasHead ? 'docx30' : 'docx'; } catch { return 'docx'; } };
+  it.ui.dlWord = el('button', { class: 'primary', title: 'Tải file Word giữ định dạng (công văn có quốc hiệu/tiêu ngữ thì dùng thể thức chuẩn)', onclick: () => download(it, wordGoal()) }, ...ib('file', 'Tải Word'));
+  setBtn(it.ui.dlRaw, 'file', 'Word giữ nguyên bố cục'); setBtn(it.ui.dl30, 'file', 'Word chuẩn thể thức (công văn)');
+  it.ui.dlRaw.classList.remove('primary'); it.ui.dl30.classList.remove('primary'); it.ui.cpTxt.classList.remove('primary', 'copybtn'); it.ui.cpTxt.classList.add('copybtn');
+  const fmtSel = el('select', { 'aria-label': 'Định dạng khác' }, ...[...$('#fmt').options].map(o => el('option', { value: o.value }, o.textContent)));
+  fmtSel.value = curFmt();
+  const dlOther = el('button', { onclick: () => download(it, fmtSel.value) }, ...ib('download', 'Tải'));
+  it.ui.dl = dlOther; it.ui.fmtSel = fmtSel;
+  const copyMd = el('button', { onclick: async () => { await copyText(toPlainMd(it.md)); flash(it, 'Đã sao chép Markdown thuần'); } }, ...ib('copy', 'Sao chép Markdown'));
+  const redo = el('button', { onclick: () => { it.status = 'wait'; it.error = ''; sync(it); runQueue(); } }, ...ib('refresh', 'Đọc lại (OCR lại)'));
+  const more = el('details', { class: 'more' }, el('summary', {}, 'Khác: Markdown, AI, định dạng khác…'),
+    el('div', { class: 'more-grid' },
+      el('h4', {}, 'Word & định dạng khác'), it.ui.dlRaw, it.ui.dl30, el('div', { class: 'more-fmt' }, fmtSel, dlOther),
+      el('h4', {}, 'Markdown'), it.ui.dlMdRaw, it.ui.dlMdFmt, copyMd, tabAdv,
+      el('h4', {}, 'AI (cần API key)'), it.ui.dlFix, it.ui.dlRev, it.ui.dlSum,
+      el('h4', {}, 'Quản lý'), ...(it.srcFiles ? [it.ui.dlImg] : []), redo));
+  const rbar = el('div', { class: 'rbar' }, it.ui.dlWord, ...(it.srcFiles ? [it.ui.dlScan] : []), it.ui.cpTxt, el('span', { class: 'spacer' }),
+    el('div', { class: 'tabs view-tabs' }, tabTx, tabPv, sourceBtn));
   const documentPanel = el('main', { class: 'document-panel' },
     el('div', { class: 'document-canvas' }, ta, taMd, pv), it.ui.hint, it.ui.nd, it.ui.review, it.ui.sum);
-  const aiSection = el('section', { class: 'side-section ai-section' },
-    el('h3', {}, ...ib('sparkles', 'Xử lý & AI')),
-    el('div', { class: 'side-actions' }, it.ui.dlSum, it.ui.dlFix, it.ui.dlRev));
-  const manageSection = el('section', { class: 'side-section manage-section' },
-    el('h3', {}, ...ib('sliders', 'Chỉnh sửa & quản lý')),
-    el('div', { class: 'side-actions' },
-      ...(it.srcFiles ? [it.ui.dlImg, it.ui.dlScan] : []),
-      el('button', { onclick: () => { it.status = 'wait'; it.error = ''; sync(it); runQueue(); } }, ...ib('refresh', 'Chuyển lại')),
-      el('button', { class: 'danger', onclick: () => { if (it.ui.sourceUrl) URL.revokeObjectURL(it.ui.sourceUrl); items.splice(items.indexOf(it), 1); it.node.remove(); summary(); } }, ...ib('trash', 'Xoá'))));
-  const exportPanel = el('section', { class: 'export-panel' },
-    el('h3', {}, ...ib('download', 'Xuất file')),
-    el('div', { class: 'export-actions' },
-      it.ui.dl30, it.ui.dlRaw, it.ui.dl,
-      el('button', { onclick: async () => { await copyText(toPlainMd(it.md)); flash(it, 'Đã sao chép Markdown thuần'); } }, ...ib('copy', 'Sao chép Markdown'))));
-  it.ui.result.append(
-    el('div', { class: 'item-toolbar' }, quickPanel, viewPanel),
-    el('div', { class: 'item-toolbar item-actions' }, aiSection, manageSection),
-    documentPanel, sourceReview, exportPanel);
+  it.ui.result.append(rbar, documentPanel, sourceReview, more);
   tab('text');
   return el('div', { class: 'card result-card' },
-    el('div', { class: 'file-h' }, el('span', { class: 'name' }, it.file.name), el('span', { class: 'badge' }, fmtSize(it.file.size)), it.ui.badge),
+    el('div', { class: 'file-h result-head' }, el('span', { class: 'name' }, it.file.name), el('span', { class: 'badge' }, fmtSize(it.file.size)), it.ui.badge,
+      el('button', { class: 'x', title: 'Bỏ file này khỏi danh sách', 'aria-label': 'Xoá', onclick: () => { if (it.ui.sourceUrl) URL.revokeObjectURL(it.ui.sourceUrl); items.splice(items.indexOf(it), 1); it.node.remove(); summary(); } }, '✕')),
     it.ui.prog, it.ui.msg, it.ui.result);
 }
 function flash(it, t) { const m = it.ui.msg, o = m.textContent, c = m.className; m.className = 'msg'; m.textContent = t; setTimeout(() => { m.textContent = o; m.className = c; }, 1500); }
@@ -2171,11 +2168,12 @@ function sync(it) {
 function showNd(it) {
   const on = it.status === 'done' && it.ui.nd;
   it.ui.nd.classList.toggle('hidden', !on);
-  if (on) { try { const M = ND.analyze(it.md); it.ui.nd.textContent = 'Nhận diện thể thức (cho nút Word chuẩn) → ' + ND.summary(M); it.ui.nd.className = 'msg nd' + (M.hasHead && M.missing.length ? ' warn' : ''); } catch (e) { it.ui.nd.textContent = 'Không phân tích được: ' + e.message; } }
+  if (on) { try { if (!ND.analyze(it.md).hasHead) { it.ui.nd.classList.add('hidden'); return; } } catch { }
+    try { const M = ND.analyze(it.md); it.ui.nd.textContent = 'Nhận diện thể thức (cho nút Word chuẩn) → ' + ND.summary(M); it.ui.nd.className = 'msg nd' + (M.hasHead && M.missing.length ? ' warn' : ''); } catch (e) { it.ui.nd.textContent = 'Không phân tích được: ' + e.message; } }
 }
 function updateDlLabels() {
   const f = curFmt();
-  items.forEach(it => { setBtn(it.ui.dl, 'download', `Tải .${FORMATS[f].ext}`); showNd(it); });
+  items.forEach(it => { showNd(it); });
   $('#dlAll').disabled = !items.some(i => i.status === 'done');
 }
 function summary() {
@@ -2189,7 +2187,7 @@ const outName = (it, f) => {
   return `${baseName(it.file.name)}${f === 'docx30' ? (en ? ' - official format' : ' - chuan the thuc') : f === 'md' ? (en ? ' (formatted)' : ' (co format)') : ''}.${FORMATS[f].ext}`;
 };
 async function download(it, f) {
-  const btns = [it.ui.dl30, it.ui.dlRaw, it.ui.dl, it.ui.dlMdRaw, it.ui.dlMdFmt];
+  const btns = [it.ui.dlWord, it.ui.dl30, it.ui.dlRaw, it.ui.dl, it.ui.dlMdRaw, it.ui.dlMdFmt];
   try {
     btns.forEach(b => b.disabled = true);
     saveBlob(await exportBlob(it.md, f, it.file.name, $('#embed').checked ? it.pics : null, it.meta), outName(it, f));
@@ -2222,9 +2220,10 @@ async function runQueue() {
 }
 
 /* sự kiện */
+const openAiCard = () => { $('#settings').open = true; $('#aiCard').scrollIntoView({ behavior: 'smooth' }); };
 const drop = $('#drop'), pick = $('#pick');
 pick.onchange = () => { addFiles(pick.files, { focus: items.length > 0 }); pick.value = ''; };
-$('#moreBtn').onclick = () => pick.click(); $('#moreCam').onclick = () => openCam();
+$('#moreBtn').onclick = () => pick.click();
 window.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
 window.addEventListener('drop', e => { if (e.defaultPrevented) return; if (e.dataTransfer?.files?.length) { e.preventDefault(); addFiles(e.dataTransfer.files, { focus: items.length > 0 }); } });
 ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
@@ -2258,7 +2257,7 @@ async function copyText(t) {
 }
 async function polish(it) {
   const o = getOpts();
-  if (o.engine === 'tess' || !o.aiKey) { alert('Hãy chọn Gemini hoặc Claude và dán API key ở khung "AI".'); $('#aiCard').scrollIntoView({ behavior: 'smooth' }); return; }
+  if (o.engine === 'tess' || !o.aiKey) { alert('Hãy chọn Gemini hoặc Claude và dán API key ở khung "AI".'); openAiCard(); return; }
   const btn = it.ui.dlFix; btn.disabled = true; const old = it.ui.msg.textContent; it.ui.msg.className = 'msg'; it.ui.msg.textContent = 'AI đang sửa lỗi…';
   const n = await aiFixIt(it, o, (k, t) => { it.ui.msg.textContent = `AI đang đối chiếu & sửa lỗi trang ${k + 1}/${t}…`; });
   btn.disabled = false;
@@ -2318,7 +2317,7 @@ $('#aiTest').onclick = async () => {
 };
 $('#aiModel').onchange = () => { store.set('dc_model_' + $('#engine').value, $('#aiModel').value); applyEngine(); };
 applyEngine();
-$('#settings').open = innerWidth > 700;
+$('#settings').open = false;
 $('#pickBtn').onclick = () => pick.click();
 
 const cam = { stream: null, shots: [], url: null };
@@ -2382,7 +2381,7 @@ function cleanSummaryHtml(raw) {
 }
 async function makeSummary(it) {
   const o = aiOpts();
-  if (o.engine === 'tess' || !o.aiKey) { alert('Tính năng này cần AI: chọn Gemini hoặc Claude và dán API key ở khung "AI" phía trên.'); $('#aiCard').scrollIntoView({ behavior: 'smooth' }); return; }
+  if (o.engine === 'tess' || !o.aiKey) { alert('Tính năng này cần AI: chọn Gemini hoặc Claude và dán API key ở khung "AI" phía trên.'); openAiCard(); return; }
   const box = it.ui.sum, btn = it.ui.dlSum; btn.disabled = true; setBtn(btn, 'palette', 'AI đang thiết kế…');
   box.className = 'msg'; box.textContent = 'AI đang dựng trang tóm tắt (30–90 giây)…';
   try {
@@ -2418,7 +2417,7 @@ function splitPages(md) {
 const toB64 = u8 => { let b = ''; for (let i = 0; i < u8.length; i += 8192) b += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(b); };
 async function reviewIt(it) {
   const o = aiOpts();
-  if (o.engine === 'tess' || !o.aiKey) { alert('Tính năng này cần AI: chọn Gemini hoặc Claude và dán API key ở khung "AI" phía trên.'); $('#aiCard').scrollIntoView({ behavior: 'smooth' }); return; }
+  if (o.engine === 'tess' || !o.aiKey) { alert('Tính năng này cần AI: chọn Gemini hoặc Claude và dán API key ở khung "AI" phía trên.'); openAiCard(); return; }
   const box = it.ui.review, btn = it.ui.dlRev; btn.disabled = true; box.className = 'msg'; box.textContent = 'AI đang đối chiếu…';
   const issues = [], pages = splitPages(it.md), lim = pages.slice(0, 12), errs = [];
   try {
