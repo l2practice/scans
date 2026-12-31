@@ -179,7 +179,7 @@ function layoutToMd(lines, W, o) {
     if (!o.rich && segs.length > 1) segs = [{ ...segs[0], t: segs.map(s => s.t).join('  '), x1: segs[segs.length - 1].x1 }];
     if (segs.length >= 2) {
       const sameCols = last && last.type === 'table' && last.cols === segs.length && last.rows[last.rows.length - 1].every((q, i) => q.x0 === null || Math.abs(q.x0 - segs[i].x0) < CW * 0.08);
-      if (last && last.type === 'table' && last.cols === segs.length && (gap < medH * 1.2 || (o.pt && sameCols && gap < medH * 2.4))) { last.rows.push(segs); last.y1 = ln.y1; } // PDF: hàng bảng có đệm rộng vẫn là một bảng nếu các cột thẳng hàng
+      if (last && last.type === 'table' && last.cols === segs.length && (gap < medH * 1.2 || ((o.pt || o.grid) && sameCols && gap < medH * 2.4))) { last.rows.push(segs); last.y1 = ln.y1; } // PDF: hàng bảng có đệm rộng vẫn là một bảng nếu các cột thẳng hàng
       else blocks.push({ type: 'table', cols: segs.length, rows: [segs], y0: ln.y0, y1: ln.y1 });
       continue;
     }
@@ -226,7 +226,7 @@ function layoutToMd(lines, W, o) {
     const cuts = []; for (let k = 0; k + 1 < iv.length; k++) cuts.push((iv[k].e + iv[k + 1].s) / 2);
     return cuts.length >= 2 ? cuts : null;
   };
-  if (o.pt) {
+  if (o.pt || o.grid) {
     for (let i = 0; i + 1 < blocks.length;) {
       const a = blocks[i], b = blocks[i + 1];
       if (a.type === 'table' && b.type === 'table' && b.y0 - a.y1 < medH * 2.4) {
@@ -567,6 +567,62 @@ async function aiPolish(md, opts) {
 }
 
 
+/* ===== Bảng không đường kẻ có CỘT SỐ THỨ TỰ bên trái (bảng từ vựng, danh mục…): cột số là mốc hàng; cột chia theo khoảng trống chữ ===== */
+function numberedGrid(paras, layout) {
+  const ws = [];
+  for (const p of paras) for (const l of p.lines || []) for (const w of l.words || []) { const t = (w.text || '').trim(); if (t && w.bbox) ws.push({ t, conf: w.confidence == null ? 100 : w.confidence, x0: w.bbox.x0, x1: w.bbox.x1, y0: w.bbox.y0, y1: w.bbox.y1, cy: (w.bbox.y0 + w.bbox.y1) / 2, cx: (w.bbox.x0 + w.bbox.x1) / 2 }); }
+  if (ws.length < 24) return null;
+  const hs = ws.map(w => w.y1 - w.y0).sort((a, b) => a - b), mh = hs[hs.length >> 1] || 20;
+  // 1) cột số: các từ ngắn thẳng cột, cách đều nhau theo chiều dọc, đa số là chữ số
+  const cand = ws.filter(w => w.t.length <= 2 && w.x1 - w.x0 < mh * 2.6).sort((a, b) => a.cx - b.cx), groups = [];
+  for (const w of cand) { const g = groups[groups.length - 1]; if (g && w.cx - g[g.length - 1].cx <= mh * 1.4) g.push(w); else groups.push([w]); }
+  let anchors = null;
+  for (const g of groups.sort((a, b) => a.reduce((s, w) => s + w.cx, 0) / a.length - b.reduce((s, w) => s + w.cx, 0) / b.length)) {
+    const s = g.sort((a, b) => a.cy - b.cy), u = []; for (const w of s) if (!u.length || w.cy - u[u.length - 1].cy >= mh * 1.4) u.push(w);
+    if (u.length < 5) continue;
+    const dy = u.slice(1).map((w, i) => w.cy - u[i].cy), m = dy.slice().sort((x, y) => x - y)[dy.length >> 1];
+    if (dy.filter(d => d > m * 0.5 && d < m * 1.9).length < dy.length * 0.8) continue;
+    if (u.filter(w => /^\d{1,2}$/.test(w.t)).length < u.length * 0.6) continue;
+    // số bị bỏ sót (nền xám đậm…): chèn mốc ảo vào khoảng trống cách đều
+    const out = [u[0]]; for (let i = 1; i < u.length; i++) { const d = u[i].cy - u[i - 1].cy, k = Math.round(d / m); if (k >= 2 && k <= 8) for (let j = 1; j < k; j++) out.push({ t: '', cy: u[i - 1].cy + d * j / k, x0: u[i].x0, x1: u[i].x1, cx: u[i].cx, syn: true }); out.push(u[i]); }
+    anchors = out; break;
+  }
+  if (!anchors) return null;
+  const n = anchors.length, ax1 = Math.max(...anchors.map(w => w.x1)), ax0 = Math.min(...anchors.map(w => w.x0)), cyA = anchors.map(w => w.cy);
+  const top = i => i === 0 ? cyA[0] - (cyA[1] - cyA[0]) / 2 : (cyA[i - 1] + cyA[i]) / 2, bot = i => i === n - 1 ? cyA[i] + (cyA[i] - cyA[i - 1]) / 2 : (cyA[i] + cyA[i + 1]) / 2;
+  const yT = top(0), yB = bot(n - 1), isA = new Set(anchors);
+  // 2) dòng tiêu đề: dòng chữ sát ngay phía trên hàng đầu
+  const above = ws.filter(w => w.cy < yT && w.x0 > ax1 - mh * 0.5).sort((a, b) => b.cy - a.cy);
+  let head = []; if (above.length && yT - above[0].cy < mh * 3) head = above.filter(w => Math.abs(w.cy - above[0].cy) < mh * 0.8);
+  const body = ws.filter(w => w.cy >= yT && w.cy < yB && !isA.has(w) && w.x0 > ax1 - mh * 0.5);
+  if (body.length < n) return null;
+  // 3) cột: hợp các đoạn chữ, tách ở khoảng trống rộng
+  const iv = [...body, ...head].sort((a, b) => a.x0 - b.x0).reduce((o, w) => { const l = o[o.length - 1]; if (l && w.x0 - l.e <= mh * 0.45) l.e = Math.max(l.e, w.x1); else o.push({ s: w.x0, e: w.x1 }); return o; }, []);
+  if (iv.length < 2 || iv.length > 8) return null;
+  const cuts = iv.slice(1).map((v, i) => (iv[i].e + v.s) / 2), colOf = w => { let j = 0; while (j < cuts.length && w.cx > cuts[j]) j++; return j; };
+  const nc = iv.length, cell = ws2 => { const ls = []; for (const w of ws2.sort((a, b) => a.cy - b.cy || a.x0 - b.x0)) { const l = ls[ls.length - 1]; if (l && Math.abs(w.cy - l.cy) < mh * 0.6) l.w.push(w); else ls.push({ cy: w.cy, w: [w] }); } return ls.map(l => l.w.sort((a, b) => a.x0 - b.x0).map(w => w.t).join(' ')); };
+  const real = anchors.filter(w => !w.syn).length, seqOk = anchors.filter((w, i) => !w.syn && w.t === String(i + 1)).length >= real * 0.6;
+  const mean = a => a.length ? a.reduce((s, w) => s + w.conf, 0) / a.length : 100, rowWords = [];
+  const rows = anchors.map((w, i) => { const t0 = top(i), t1 = bot(i), r = [[seqOk ? String(i + 1) : w.t]], ww = []; for (let j = 0; j < nc; j++) { const cw = body.filter(x => x.cy >= t0 && x.cy < t1 && colOf(x) === j); ww.push(cw); r.push(cell(cw)); } rowWords.push(ww); return r; });
+  if (rows.filter(r => r.slice(1).some(c => c.length)).length < n * 0.7) return null;
+  const hrow = head.length ? [[''], ...Array.from({ length: nc }, (_, j) => cell(head.filter(x => colOf(x) === j)))] : null;
+  const y0 = head.length ? Math.min(...head.map(w => w.y0)) : yT;
+  const L = ax0, R = Math.max(...iv.map(v => v.e)), bounds = [L, (ax1 + iv[0].s) / 2, ...cuts, R], widths = bounds.slice(1).map((b, i) => Math.max(4, Math.round((b - bounds[i]) / (R - L) * 100)));
+  // ô đọc kém (độ tin cậy thấp, thường là nền xám đậm): cắt riêng từng ô để đọc lại
+  const cb = [(ax1 + iv[0].s) / 2, ...cuts, R + mh * 0.5], redo = [];
+  rows.forEach((r, i) => {
+    const all = rowWords[i].flat(); if (!all.length) return;
+    const ya = Math.min(...all.map(x => x.y0)) - 4, yb = Math.max(...all.map(x => x.y1)) + 4;
+    for (let j = 0; j < nc; j++) { const cw = rowWords[i][j]; if (cw.length ? mean(cw) >= 82 : true) continue; redo.push({ r: i, c: j, box: { x0: cb[j], y0: ya, x1: cb[j + 1], y1: yb } }); }
+  });
+  const toMd = () => {
+    const txt = c => c.join(' ');
+    if (!layout) { const all = [...(hrow ? [hrow] : []), ...rows].map(r => r.map(txt)); return rowsToMd(hrow ? all : [all[0].map(() => ''), ...all]); }
+    const tr = (r, tag) => '<tr>' + r.map(c => `<${tag}>${c.map(esc).join('<br>')}</${tag}>`).join('') + '</tr>';
+    return `<table data-widths="${widths.join(',')}">\n${hrow ? tr(hrow, 'th') + '\n' : ''}${rows.map(r => tr(r, 'td')).join('\n')}\n</table>`;
+  };
+  return { rows, redo, toMd, y0, y1: yB };
+}
 /* ===== Bảng: lưới + ô gộp (dùng cho Word, Excel, Markdown) ===== */
 function tableGrid(t) {
   const trs = [...t.querySelectorAll('tr')], occ = [], cells = []; let nc = 0;
@@ -900,6 +956,14 @@ async function findFigures(src, paras, tables) {
   }
   return out.sort((a, b) => a.y0 - b.y0);
 }
+async function readLineRegion(src, f, opts) { // đọc một vùng hẹp như MỘT dòng chữ (PSM 7); trả về null nếu không đủ chắc là chữ
+  const pad = 10, x = Math.max(0, Math.round(f.x0 - pad)), y = Math.max(0, Math.round(f.y0 - pad)), w = Math.min(src.width - x, Math.round(f.x1 - f.x0 + 2 * pad)), h = Math.min(src.height - y, Math.round(f.y1 - f.y0 + 2 * pad)), k = h < 80 ? 2 : 1;
+  const c = el('canvas'); c.width = w * k; c.height = h * k; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(src, x, y, w, h, 0, 0, c.width, c.height);
+  const worker = await getWorker(opts.lang), saved = ocr.onProgress; ocr.onProgress = null; let r = null;
+  try { await worker.setParameters({ tessedit_pageseg_mode: '7' }); const { data } = await worker.recognize(c); const t = (data.text || '').replace(/\s+/g, ' ').trim(), letters = t.replace(/[^\p{L}\p{N}]/gu, '').length; if (data.confidence >= 75 && letters >= 4 && letters >= t.replace(/\s/g, '').length * 0.6) r = { text: t, conf: data.confidence }; }
+  catch { } finally { await worker.setParameters({ tessedit_pageseg_mode: '6' }); ocr.onProgress = saved; c.width = 0; }
+  return r;
+}
 async function ocrCanvas(cv, opts) {
   if (useAiOcr(opts)) return aiOcr(cv, opts);
   const tables = opts.tables ? TBL.detect(cv) : []; // dò khung bảng trên ảnh gốc (trước khi nhị phân hoá)
@@ -932,18 +996,37 @@ async function ocrCanvas(cv, opts) {
     const base = ocrLines(allParas, false);
     if (cnt(lines) < cnt(base) * 0.85) lines = base;
   }
+  let ngRange = null;
+  if (!tables.length) { // bảng không đường kẻ có cột số thứ tự: dựng lại theo cột/hàng thay vì để chữ bị chẻ thành nhiều bảng nhỏ
+    try {
+      const ng = numberedGrid(paras, opts.layout);
+      if (ng) {
+        if (ng.redo.length && ng.redo.length <= 40 && !useAiOcr(opts)) { // đọc lại riêng từng ô kém (cắt ô, phóng to) thay vì tin lượt đọc cả trang
+          const tx = await ocrCells(gray || cv, { cells: ng.redo.map(x => x.box) }, opts, 0, ng.redo.length);
+          ng.redo.forEach((x, k) => { const t = (tx[k] || '').trim(); if (t) ng.rows[x.r][x.c + 1] = [t]; });
+        }
+        ngRange = { y0: ng.y0, y1: ng.y1 };
+        lines = lines.filter(l => { const c = (l.y0 + l.y1) / 2; return c < ng.y0 || c > ng.y1; }); lines.push({ y0: ng.y0, y1: ng.y1, raw: ng.toMd(), segs: [] });
+      }
+    } catch (e) { console.warn('bảng có cột số:', e.message); }
+  }
   let figCount = 0;
   if (opts.keepImg) {
     try {
-      const figs = await findFigures(gray || cv, paras, tables);
+      const figs = (await findFigures(gray || cv, paras, tables)).filter(f => !ngRange || (f.y0 + f.y1) / 2 < ngRange.y0 || (f.y0 + f.y1) / 2 > ngRange.y1);
       if (figs.length) {
         const keep = lines.filter(l => !figs.some(f => { const cy = (l.y0 + l.y1) / 2, cx = (Math.min(...l.segs.map(q => q.x0)) + Math.max(...l.segs.map(q => q.x1))) / 2; return cy >= f.y0 && cy <= f.y1 && cx >= f.x0 && cx <= f.x1; }));
         lines = keep;
-        for (const f of figs) { const c = await cropImg(gray || cv, 1, f); if (!c) continue; const id = newImgId(); IMGS.set(id, c); lines.push({ y0: f.y0, y1: f.y1, segs: [], img: { id, x0: f.x0, x1: f.x1, w: c.w, h: c.h } }); figCount++; }
+        const asText = [];
+        for (const f of figs) { // vùng "hình" là một dòng ngắn nằm ngang (tiêu đề chữ to, đậm mà lượt đọc cả trang bỏ sót) → đọc lại như một dòng chữ
+          const bw = f.x1 - f.x0, bh = f.y1 - f.y0; if (bw < bh * 4 || bh > 140 || opts.lang == null) continue;
+          const r = await readLineRegion(cv, f, opts); if (r) { asText.push(f); lines.push({ y0: f.y0, y1: f.y1, segs: [{ t: r.text, x0: f.x0, x1: f.x1, runs: [{ t: r.text, b: true, i: false }], sz: bh * 0.7, b: true }] }); }
+        }
+        for (const f of figs) { if (asText.includes(f)) continue; const c = await cropImg(gray || cv, 1, f); if (!c) continue; const id = newImgId(); IMGS.set(id, c); lines.push({ y0: f.y0, y1: f.y1, segs: [], img: { id, x0: f.x0, x1: f.x1, w: c.w, h: c.h } }); figCount++; }
       }
     } catch (e) { console.warn('dò hình:', e.message); }
   }
-  const lo = { rich: opts.layout, keepBr: opts.keepBr, boldCaps: true, body: median(lines.map(l => median(l.segs.map(sg => sg.sz || 0).filter(Boolean)) || 0).filter(Boolean)) };
+  const lo = { rich: opts.layout, keepBr: opts.keepBr, grid: opts.layout, boldCaps: true, body: median(lines.map(l => median(l.segs.map(sg => sg.sz || 0).filter(Boolean)) || 0).filter(Boolean)) };
   const lay = ls => ls.length ? layoutToMd(ls, cv.width, lo) : '';
   let md;
   if (!tables.length) {
