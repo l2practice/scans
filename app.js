@@ -1078,6 +1078,7 @@ async function pdfPageLines(page, tc, pg, skip) {
 
 /* ================= Kiểm tra âm tiết tiếng Việt (vi-syllables.js + vi-data.js) ================= */
 let viOk = false;
+function viWordsReady() { if (window.VI && !VI.wordsReady() && globalThis.VI_WORDS) { try { VI.initWords(globalThis.VI_WORDS.words); } catch (e) { console.warn('vi-words:', e); } } return !!(window.VI && VI.wordsReady()); }
 function viReady() { if (!viOk && window.VI && globalThis.VI_DATA) { try { VI.init(globalThis.VI_DATA.syllables); if (globalThis.VI_FREQ) VI.initFreq(globalThis.VI_FREQ.freq); viOk = VI.ready(); } catch (e) { console.error(e); } } return viOk; }
 const mdTextMap = (md, fn) => md.split(/(<!--[\s\S]*?-->|<[^>]+>)/).map((x, i) => i % 2 ? x : fn(x)).join(''); // chỉ đụng vào chữ, giữ nguyên thẻ/chú thích
 const mdPlainText = md => md.replace(/<!--[\s\S]*?-->|<[^>]+>/g, ' ');
@@ -1106,11 +1107,11 @@ function viMark(root) { // tô sáng trong Xem trước: âm tiết lạ (vàng)
   for (const node of nodes) {
     if (cnt > 1500) break;
     const t = node.nodeValue; if (t.length < 2) continue;
-    const fs = new Map(VI.freqSuspects(t).map(x => [x.start, x])), asc = VI.asciiSuspects(t), ascAt = new Set(asc.map(x => x.start));
-    const ms = [...VI.scan(t).map(x => ({ s: x.start, e: x.end, c: 'vi-sus', tip: x.suggestion ? 'Gợi ý: ' + x.suggestion : 'Âm tiết lạ – có thể OCR sai' })),
+    viWordsReady(); const pairs = VI.asciiPairSuspects(t), fs = new Map(VI.freqSuspects(t).map(x => [x.start, x])), asc = VI.asciiSuspects(t), ascAt = new Set(asc.map(x => x.start));
+    const ms = [...pairs.map(x => ({ s: x.start, e: x.end, c: 'vi-sus', tip: 'Mất dấu? Có thể là: ' + x.suggestion + ' (từ điển từ ghép)' })), ...VI.scan(t).map(x => ({ s: x.start, e: x.end, c: 'vi-sus', tip: x.suggestion ? 'Gợi ý: ' + x.suggestion : 'Âm tiết lạ – có thể OCR sai' })),
       ...asc.map(x => ({ s: x.start, e: x.end, c: 'vi-sus', tip: 'Chữ không dấu vô nghĩa – có thể OCR nhầm/mất dấu' + (fs.has(x.start) ? '. Có thể là: ' + fs.get(x.start).suggestions.join(', ') : '') })),
       ...[...fs.values()].filter(x => !ascAt.has(x.start)).map(x => ({ s: x.start, e: x.end, c: 'vi-soft', tip: 'Có thể mất dấu: ' + x.suggestions.join(', ') + ' (gợi ý theo tần suất, không chắc chắn)' })),
-      ...VI.symbolSuspects(t).filter(x => !/ngoặc đơn/.test(x.reason)).map(x => ({ s: x.start, e: x.end, c: 'vi-sym', tip: x.reason }))].sort((a, b) => a.s - b.s);
+      ...VI.symbolSuspects(t).filter(x => !/ngoặc đơn/.test(x.reason)).map(x => ({ s: x.start, e: x.end, c: 'vi-sym', tip: x.reason }))].sort((a, b) => a.s - b.s || b.e - a.e);
     if (!ms.length) continue;
     const f = document.createDocumentFragment(); let at = 0;
     for (const m of ms) {

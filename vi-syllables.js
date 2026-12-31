@@ -216,5 +216,50 @@
     return out;
   }
 
-  root.VI = { asciiSuspects, initFreq, freqSuspects, freqReady, init, ready, size, tokenize, isValid, suggest, scan, autoCorrect, validRatio, symbolSuspects, weightedED, runeCost, isProtectable, matchCase };
+
+  // ---- Từ ghép (từ điển undertheseanlp/dictionary, lazy-load từ vi-words.js) ----
+  // Đã thử dùng từ điển để TỰ SỬA âm tiết hợp lệ nhưng sai ngữ cảnh ("văn bán" → "văn bản"): trên văn bản đúng đổi nhầm ~3% token ("đi đâu" → "đi đầu" cũng là từ ghép hợp lệ),
+  // lọc theo độ tin cậy Tesseract hay tần suất đều không tách được lỗi thật → không đưa vào. Chỗ chính xác là cụm MẤT DẤU HOÀN TOÀN (xem asciiPairSeq).
+  let WORDS = new Set(), SKELW = null;
+  function initWords(data) {
+    WORDS = new Set(); SKELW = null;
+    for (const grp of String(data || '').split('|')) {
+      const i = grp.indexOf(':'); if (i < 1) continue; const k = grp.slice(0, i);
+      for (const rest of grp.slice(i + 1).split(',')) WORDS.add(k + ' ' + rest);
+    }
+    return WORDS.size;
+  }
+  const wordsReady = () => WORDS.size > 0;
+  const isWord = s => WORDS.has(nfc(String(s).toLowerCase().replace(/\s+/g, ' ').trim()));
+
+  // ---- Cặp/cụm âm tiết MẤT DẤU HOÀN TOÀN ("dan toc" → "dân tộc"): khung chữ cái của cụm khớp ĐÚNG MỘT từ ghép trong từ điển → gợi ý cả cụm.
+  // Chính xác hơn xét từng âm tiết theo tần suất (dan ← dân/dẫn/dàn). Chỉ xét token Latin không dấu mà asciiTokens cho phép (đoạn chủ yếu tiếng Việt, không phải từ Anh/viết tắt/mã).
+  function skelWords() {
+    if (!SKELW) { SKELW = new Map(); for (const w of WORDS) { const k = skeleton(w); if (!SKELW.has(k)) SKELW.set(k, []); SKELW.get(k).push(w); } }
+    return SKELW;
+  }
+  function asciiPairSeq(toks, adj, elig) { // elig[i]: token i đủ điều kiện (ASCII, không phải từ Anh…). Trả về [{i, len, fixed:[âm tiết]}], ưu tiên cụm dài hơn
+    if (!wordsReady()) return [];
+    const m = skelWords(), out = []; let i = 0;
+    while (i < toks.length) {
+      let hit = null;
+      for (let len = Math.min(4, toks.length - i); len >= 2 && !hit; len--) {
+        let ok = true; for (let j = 0; j < len; j++) { if (!elig[i + j] || (j < len - 1 && adj && !adj[i + j])) { ok = false; break; } }
+        if (!ok) continue;
+        const key = toks.slice(i, i + len).map(t => t.toLowerCase()).join(' '), c = m.get(key);
+        if (c && c.length === 1 && c[0] !== key) hit = { i, len, fixed: c[0].split(' ').map((w, j) => matchCase(toks[i + j], w)) };
+      }
+      if (hit) { out.push(hit); i += hit.len; } else i++;
+    }
+    return out;
+  }
+  function asciiPairSuspects(text) {
+    if (!wordsReady()) return [];
+    const toks = asciiTokens(text, 7); if (toks.length < 2) return [];
+    const adj = toks.map((t, k) => k + 1 < toks.length && text.slice(t.end, toks[k + 1].start) === ' ');
+    return asciiPairSeq(toks.map(t => t.token), adj, toks.map(() => true)).map(h => ({ start: toks[h.i].start, end: toks[h.i + h.len - 1].end, text: text.slice(toks[h.i].start, toks[h.i + h.len - 1].end), suggestion: h.fixed.join(' '), ascii: true, word: true }));
+  }
+  const asciiEligible = (tok, ctxOk) => ctxOk && /^[A-Za-z]{2,7}$/.test(tok) && tok === tok.toLowerCase() && !EN_OK.has(tok);
+
+  root.VI = { asciiPairSeq, asciiPairSuspects, asciiEligible, initWords, wordsReady, isWord, asciiSuspects, initFreq, freqSuspects, freqReady, init, ready, size, tokenize, isValid, suggest, scan, autoCorrect, validRatio, symbolSuspects, weightedED, runeCost, isProtectable, matchCase };
 })(typeof window !== 'undefined' ? window : globalThis);

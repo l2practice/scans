@@ -45,6 +45,14 @@ Nút **Quét ảnh → PDF** (hoặc "Chụp bằng camera" trong cửa sổ đ�
 - **Tự nắn thẳng ảnh chụp trước khi OCR** (mục "Tự nắn thẳng ảnh chụp trang giấy", mặc định bật): ảnh chụp tờ giấy đặt trên bàn được tìm 4 góc, cắt nền và nắn phối cảnh trước khi Tesseract đọc (ảnh thử: độ tin cậy 64% → 92%); chỉ làm khi dò chắc chắn và trang chiếm 15–93% khung, ảnh scan đã vừa khung giữ nguyên. Test: `tests/straighten`.
 - Test: `tests/scanner` (dò góc, nắn, lọc, PDF), `tests/scan-ui` (giao diện đầu-cuối).
 
+## Từ điển từ ghép tiếng Việt (`vi-words.js`)
+
+- `vi-words.js` (~500 KB, nạp `async`, không chặn trang) là 60.529 từ ghép 2–4 âm tiết rút từ [undertheseanlp/dictionary](https://github.com/undertheseanlp/dictionary) (79.226 mục; dữ liệu gốc Hồ Ngọc Đức, tudientv, Wiktionary). Sinh lại bằng `node tools/build-vi-words.mjs <words.txt>`; chỉ giữ từ chữ thường mà MỌI âm tiết đều hợp lệ theo `vi-data.js`.
+- **Dùng ở đâu**: cụm **mất dấu hoàn toàn** ("dan toc") có khung chữ cái khớp ĐÚNG MỘT từ ghép → gợi ý cả từ ("dân tộc"), chính xác hơn đoán từng âm tiết theo tần suất. Hiện ở (1) tô sáng trong xem trước (rê chuột để xem gợi ý), (2) lớp chữ vô hình của PDF quét (tự thay để tìm kiếm đúng). Chỉ xét đoạn chủ yếu tiếng Việt, bỏ từ Anh/viết tắt/mã.
+- **Đã thử và không đưa vào**: tự sửa âm tiết hợp lệ nhưng sai ngữ cảnh bằng từ điển ("văn bán" → "văn bản"). Đo trên văn bản đúng: đổi nhầm ~3% token ("đi đâu" → "đi đầu" cũng là từ ghép hợp lệ); lọc theo độ tin cậy Tesseract (lỗi thật vẫn 84–97%) hay tần suất đều không tách được lỗi thật. Test `tests/vi-words.test.mjs` giữ mốc 0 dương tính giả trên văn bản đúng.
+- `skypediacode/english-vietnamese-dictionary` (121.099 mục Anh–Việt, CC BY-SA 4.0) chưa dùng: danh sách tiếng Anh đầy đủ sẽ chứa cả "chav", "thyt"… (đúng loại chữ rác OCR cần bắt), nên giữ danh sách `EN_OK` ngắn trong `vi-syllables.js`.
+- **Giấy phép dữ liệu**: kho `undertheseanlp/dictionary` dùng GPL-3.0 và dữ liệu có nguồn Wiktionary (CC BY-SA); nếu phát hành lại ứng dụng, cần ghi công và xem lại điều kiện giấy phép của `vi-words.js`.
+
 ## Khi sửa file .js
 Chạy `node tools/stamp-versions.mjs` trước khi commit: lệnh này đóng dấu `?v=<hash>` cho các script trong `index.html` để trình duyệt không giữ bản cũ (GitHub Pages cache 10 phút).
 
