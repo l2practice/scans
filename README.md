@@ -34,6 +34,16 @@ NODE_PATH=$(npm root -g) node tests/run-all.cjs pdf-vector # chọn bài
 
 Tự bật máy chủ tĩnh (cổng 8765, đổi bằng `PORT`), chạy từng `tests/<tên>/run.cjs` và `tests/*.test.mjs`.
 
+## Quét ảnh → PDF
+
+Nút **Quét ảnh → PDF** (hoặc "Chụp bằng camera" trong cửa sổ đó) mở trình quét tài liệu, chạy 100% trong trình duyệt:
+
+- **Tự tìm trang và nắn thẳng** (`scanner.js`): lấy màu nền từ viền ảnh, tìm vùng khác nền lớn nhất, khớp đường thẳng từng cạnh rồi lấy giao điểm 4 góc (sai số vài px); nắn phối cảnh bằng ma trận homography; ước lượng **tỉ lệ khổ giấy thật** từ 4 góc bằng mô hình camera (Zhang & He, "Whiteboard scanning") nên ảnh chụp xiên không bị méo tỉ lệ. Kéo chấm tròn để chỉnh tay; "Tự dò góc" / "Cả ảnh" để đặt lại.
+- **Bộ lọc**: Màu nền trắng (bỏ bóng đổ), Xám, Đen trắng, Giữ nguyên. Sắp xếp / xoay / xoá trang.
+- **PDF** tự dựng (không cần thư viện): ảnh JPEG mỗi trang, khổ A4 hoặc theo tỉ lệ ảnh, 3 mức dung lượng. Tuỳ chọn **lớp chữ vô hình** (OCR Tesseract vie+eng, sửa dấu bằng bộ âm tiết tiếng Việt) để tìm kiếm / chọn chữ trong PDF — cách "sandwich PDF" của paperless-ngx, phông nhúng là phông "không glyph" tự dựng bằng byte.
+- **OCR → Word / Markdown**: chuyển các trang đã nắn thẳng sang luồng OCR giữ định dạng.
+- Test: `tests/scanner` (dò góc, nắn, lọc, PDF), `tests/scan-ui` (giao diện đầu-cuối).
+
 ## Khi sửa file .js
 Chạy `node tools/stamp-versions.mjs` trước khi commit: lệnh này đóng dấu `?v=<hash>` cho các script trong `index.html` để trình duyệt không giữ bản cũ (GitHub Pages cache 10 phút).
 

@@ -279,6 +279,31 @@ h3 .ic,.aihead .ic{color:var(--accent)}
 @media(max-width:900px){.source-compare-grid{grid-template-columns:1fr}.source-preview{height:60svh;min-height:320px}}
 .vi-sus{background:rgba(255,200,0,.38);border-bottom:2px dotted #d68a00;border-radius:2px;cursor:help}.vi-soft{background:rgba(80,140,255,.22);border-bottom:2px dotted #3b78e7;border-radius:2px;cursor:help}.vi-sym{background:rgba(255,90,90,.28);border-bottom:2px dotted #c33;border-radius:2px;cursor:help}
 .math-pop{position:absolute;z-index:60;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:10px 12px;max-width:min(92vw,460px)}.math-pop code{display:block;font-size:12px;color:var(--muted);margin-bottom:8px;word-break:break-all}.math-pop .acts{display:flex;gap:8px;flex-wrap:wrap}.preview-doc .math[data-done]{cursor:pointer;border-radius:4px}.preview-doc .math[data-done]:hover{outline:2px solid var(--accent);outline-offset:2px}
+#scn{position:fixed;inset:0;background:var(--bg,#fff);color:var(--ink);z-index:40;display:flex;flex-direction:column}
+#scn .scn-top{display:flex;align-items:center;gap:12px;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#scn .scn-hint{flex:1 1 220px;font-size:13px;color:var(--muted,#667)}
+#scn .scn-body{flex:1;min-height:0;display:flex;gap:14px;padding:12px 14px calc(12px + env(safe-area-inset-bottom));overflow:auto}
+#scn .scn-stage{flex:1 1 60%;min-width:0;display:flex;flex-direction:column;gap:8px}
+#scn .scn-view{position:relative;flex:1;min-height:300px;background:color-mix(in srgb,var(--line) 55%,transparent);border-radius:14px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#scn canvas{max-width:100%;max-height:100%;touch-action:none;display:block}
+#scn .scn-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;color:var(--muted,#667)}
+#scn .scn-tools{display:flex;flex-wrap:wrap;gap:6px}
+#scn .scn-tools button{min-width:44px}
+#scn .scn-tools button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+#scn .scn-side{flex:0 0 330px;display:flex;flex-direction:column;gap:12px;min-width:0}
+#scn .scn-thumbs{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;min-height:96px}
+#scn .scn-thumbs .th{position:relative;flex:0 0 auto;border:2px solid var(--line);border-radius:8px;overflow:hidden;cursor:pointer;background:#fff}
+#scn .scn-thumbs .th.on{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 30%,transparent)}
+#scn .scn-thumbs .th canvas{display:block;height:88px;width:auto}
+#scn .scn-thumbs .th i{position:absolute;left:4px;bottom:3px;font:600 11px/1 system-ui;background:rgba(0,0,0,.65);color:#fff;border-radius:4px;padding:2px 5px}
+#scn .scn-opts{display:flex;flex-direction:column;gap:10px}
+#scn .scn-opts label:not(.chk){display:flex;flex-direction:column;gap:4px;font-size:13px}
+#scn .scn-opts small{display:block;color:var(--muted,#667);font-size:12px;margin-top:2px}
+#scn .scn-act{display:flex;flex-wrap:wrap;gap:8px}
+#scn .scn-act button{flex:1 1 140px}
+#scn .scn-act .primary{flex:1 1 100%}
+#scn .scn-msg{font-size:13px;min-height:20px;color:var(--muted,#667)}
+@media (max-width:820px){#scn .scn-body{flex-direction:column}#scn .scn-side{flex:0 0 auto}#scn .scn-view{min-height:46vh}}
 </style>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('dc_theme')==='dark'?'dark':'light'}catch{document.documentElement.dataset.theme='light'}</script>
 </head>
@@ -326,6 +351,7 @@ h3 .ic,.aihead .ic{color:var(--accent)}
     <div class="big">
       <button class="primary lg" id="camBtn"><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg> Quét bằng camera</button>
       <button class="lg" id="pickBtn"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg> Chọn file</button>
+      <button class="lg" id="scnBtn"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg> Quét ảnh → PDF</button>
     </div>
     <input id="pick" type="file" multiple hidden>
     <input id="camNative" type="file" accept="image/*" capture="environment" hidden>
@@ -437,6 +463,36 @@ h3 .ic,.aihead .ic{color:var(--accent)}
   </footer>
 </div>
 
+<div id="scn" class="hidden" role="dialog" aria-modal="true" aria-label="Quét ảnh thành PDF">
+  <div class="scn-top"><b>Quét ảnh → PDF</b><span class="scn-hint" id="scnHint">Thêm ảnh chụp tài liệu; app tự tìm 4 góc và nắn thẳng. Kéo chấm tròn để chỉnh.</span><button id="scnClose" type="button">Đóng</button></div>
+  <div class="scn-body">
+    <div class="scn-stage">
+      <div class="scn-view" id="scnView"><canvas id="scnCv" aria-label="Xem trang đang chọn"></canvas><div class="scn-empty" id="scnEmpty">Chưa có trang nào. Bấm “Thêm ảnh” hoặc “Chụp bằng camera”.</div></div>
+      <div class="scn-tools">
+        <button type="button" id="scnRotL" title="Xoay trái">⟲</button><button type="button" id="scnRotR" title="Xoay phải">⟳</button>
+        <button type="button" id="scnAuto">Tự dò góc</button><button type="button" id="scnFull">Cả ảnh</button>
+        <button type="button" id="scnMode" aria-pressed="false">Xem kết quả</button>
+        <button type="button" id="scnLeft" title="Dời trang lên trước">←</button><button type="button" id="scnRight" title="Dời trang ra sau">→</button><button type="button" id="scnDel">Xoá trang</button>
+      </div>
+    </div>
+    <div class="scn-side">
+      <div class="scn-thumbs" id="scnThumbs" aria-label="Danh sách trang"></div>
+      <div class="scn-opts">
+        <label>Bộ lọc<select id="scnFilter"><option value="color" selected>Màu, nền trắng</option><option value="gray">Xám</option><option value="bw">Đen trắng (chữ in)</option><option value="orig">Giữ nguyên</option></select></label>
+        <label>Khổ giấy<select id="scnPaper"><option value="a4" selected>A4 (vừa khít)</option><option value="auto">Theo tỉ lệ ảnh</option></select></label>
+        <label>Dung lượng<select id="scnQuality"><option value="good">Rõ nét</option><option value="bal" selected>Cân bằng</option><option value="small">Nhỏ gọn</option></select></label>
+        <label class="chk"><input type="checkbox" id="scnOcr" checked><span>Thêm lớp chữ để tìm kiếm / chọn chữ trong PDF<small>OCR (tiếng Việt + Anh, có sửa dấu bằng từ điển) rồi ghi chữ vô hình lên ảnh; chậm hơn vài giây mỗi trang.</small></span></label>
+      </div>
+      <div class="scn-act">
+        <input id="scnPick" type="file" accept="image/*" multiple hidden>
+        <button type="button" id="scnAdd">Thêm ảnh</button><button type="button" id="scnCam">Chụp bằng camera</button>
+        <button type="button" class="primary" id="scnPdf" disabled>Tải PDF</button>
+        <button type="button" id="scnWord" disabled>OCR → Word / Markdown</button>
+      </div>
+      <div class="scn-msg" id="scnMsg" role="status" aria-live="polite"></div>
+    </div>
+  </div>
+</div>
 <div id="cam" class="hidden">
   <div class="cnt" id="camCnt">Đặt tài liệu vào khung, giữ máy thẳng và đủ sáng</div>
   <video id="camVideo" playsinline muted autoplay></video>
@@ -465,7 +521,9 @@ h3 .ic,.aihead .ic{color:var(--accent)}
 <script src="vi-freq.js?v=01931de3"></script>
 <script src="scan-clean.js?v=c8dad001"></script>
 <script src="vi-syllables.js?v=709343d3"></script>
-<script src="i18n.js?v=3e3b33a2"></script>
-<script src="app.js?v=41292952"></script>
+<script src="scanner.js?v=884d924a"></script>
+<script src="i18n.js?v=0f4e6dbf"></script>
+<script src="app.js?v=011988e5"></script>
+<script src="scan-ui.js?v=c7ad9cc9"></script>
 </body>
 </html>

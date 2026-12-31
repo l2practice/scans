@@ -2320,7 +2320,7 @@ async function openCam() {
   const v = $('#camVideo'); v.srcObject = cam.stream; $('#cam').classList.remove('hidden');
   try { await v.play(); } catch { }
 }
-function closeCam() { cam.stream?.getTracks().forEach(t => t.stop()); cam.stream = null; $('#camVideo').srcObject = null; $('#cam').classList.add('hidden'); }
+function closeCam() { cam.toScan = false; cam.stream?.getTracks().forEach(t => t.stop()); cam.stream = null; $('#camVideo').srcObject = null; $('#cam').classList.add('hidden'); }
 async function shoot() {
   const v = $('#camVideo'); if (!v.videoWidth) return;
   const cv = el('canvas'); cv.width = v.videoWidth; cv.height = v.videoHeight; cv.getContext('2d').drawImage(v, 0, 0);
@@ -2329,9 +2329,10 @@ async function shoot() {
   const f = $('#camFlash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); updCam();
 }
 function doneCam() {
-  const shots = cam.shots.slice(), keep = $('#camSave').checked; try { localStorage.setItem('dc_camsave', keep ? '1' : '0'); } catch { }
+  const shots = cam.shots.slice(), keep = $('#camSave').checked, toScan = !!cam.toScan; try { localStorage.setItem('dc_camsave', keep ? '1' : '0'); } catch { }
   if (keep && shots.length) saveToPhotos(shots); // gọi ngay trong lần chạm để trình duyệt cho phép mở bảng chia sẻ
   closeCam(); if (!shots.length) return;
+  if (toScan && window.scnAddShots) { window.scnAddShots(shots); return; }
   const en = window.appI18n?.language === 'en';
   const t = new Date().toLocaleTimeString(en ? 'en-US' : 'vi-VN', { hour: '2-digit', minute: '2-digit' });
   if (shots.length === 1) addFiles([new File([shots[0]], `${en ? 'Camera scan' : 'Quét camera'} ${t}.jpg`, { type: 'image/jpeg' })], { focus: true });
