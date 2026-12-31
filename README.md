@@ -49,6 +49,18 @@ Nút **Quét ảnh → PDF** (hoặc "Chụp bằng camera" trong cửa sổ đ�
 
 Bảng từ vựng/danh mục dạng "1 | từ | nghĩa | …" (ô tô xám, không có đường kẻ) trước đây bị chẻ thành nhiều bảng nhỏ. Giờ `numberedGrid` (app.js) dựng lại: cột số bên trái là mốc hàng (số bị Tesseract bỏ sót được chèn mốc ảo vào khoảng trống đều nhau), cột chia ở các khoảng trống chữ, mỗi ô gom chữ theo dòng. Ô đọc kém (độ tin cậy < 82) được cắt riêng, phóng to và đọc lại bằng `ocrCells`. Tiêu đề chữ to bị lượt đọc cả trang bỏ sót (bị coi là "hình") được đọc lại như một dòng chữ. Kết quả là một bảng HTML có hàng tiêu đề, xuất Word thành đúng một bảng. Test: `tests/real-photo` (ảnh chụp thật, 41/41 từ khoá, 16 hàng).
 
+## Máy chủ riêng: MinerU + OCRmyPDF (tuỳ chọn)
+
+Tesseract trong trình duyệt có giới hạn (bảng phức tạp, công thức, chữ mờ). Thư mục `server/` là một cổng FastAPI bọc hai công cụ mã nguồn mở, chạy trên máy chủ của bạn:
+
+- `POST /convert` → [MinerU](https://github.com/opendatalab/mineru) (`/v1/file_parse`): PDF/ảnh → **Word** (`docx`), `html` hoặc `zip` (Markdown + ảnh), dựng lại bảng, công thức, bố cục.
+- `POST /scan-pdf` → [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF) (`vie+eng`, `--deskew`): **PDF có lớp chữ ẩn**, giữ nguyên ảnh trang (cách paperless-ngx lưu bản scan).
+- Bảo vệ bằng `DOC_TOKEN` (header `Authorization: Bearer`), giới hạn `MAX_MB`, CORS chỉ cho `ALLOW_ORIGIN`.
+
+Chạy: `cd server && echo DOC_TOKEN=... > .env && docker compose up -d` (MinerU cần GPU NVIDIA; image MinerU tự dựng theo `docker/` của repo gốc). Đặt cổng 8080 sau HTTPS (trang web chạy trên https nên trình duyệt chặn http). Trên web: *Tuỳ chọn & AI → Máy chủ riêng*, điền địa chỉ + token; trong mục "Khác" của kết quả sẽ có "Word chất lượng cao (máy chủ)" và "PDF tìm kiếm được (máy chủ)". Để trống thì mọi thứ vẫn chạy hoàn toàn trong trình duyệt.
+
+Đã kiểm thử: xác thực/giới hạn/định dạng của cổng với MinerU giả lập (`tests/server`). **Chưa chạy với MinerU/OCRmyPDF thật** (cần GPU và tải mô hình).
+
 ## Từ điển từ ghép tiếng Việt (`vi-words.js`)
 
 - `vi-words.js` (~500 KB, nạp `async`, không chặn trang) là 60.529 từ ghép 2–4 âm tiết rút từ [undertheseanlp/dictionary](https://github.com/undertheseanlp/dictionary) (79.226 mục; dữ liệu gốc Hồ Ngọc Đức, tudientv, Wiktionary). Sinh lại bằng `node tools/build-vi-words.mjs <words.txt>`; chỉ giữ từ chữ thường mà MỌI âm tiết đều hợp lệ theo `vi-data.js`.

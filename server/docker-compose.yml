@@ -1,0 +1,20 @@
+# docker compose up -d   (cần GPU NVIDIA cho MinerU; có thể bỏ phần deploy để chạy CPU, chậm hơn)
+# Đặt DOC_TOKEN trong file .env cạnh file này. Đặt cổng 8080 sau HTTPS (Caddy/Cloudflare Tunnel) vì trang web chạy trên https.
+services:
+  gateway:
+    build: .
+    ports: ["8080:8080"]
+    environment:
+      DOC_TOKEN: ${DOC_TOKEN:?đặt DOC_TOKEN trong .env}
+      MINERU_URL: http://mineru-api:8000
+      ALLOW_ORIGIN: https://l2practice.github.io
+    depends_on: [mineru-api]
+  mineru-api:
+    # Dựng image theo docker/global/Dockerfile của MinerU: https://github.com/opendatalab/mineru/tree/master/docker
+    image: mineru:latest
+    entrypoint: mineru-api
+    command: --host 0.0.0.0 --port 8000
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
