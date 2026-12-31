@@ -412,6 +412,14 @@ details.more[open]>summary:after{content:"▴"}
 
   <details class="card" id="settings" style="margin-top:14px">
     <summary>Tuỳ chọn &amp; AI</summary>
+  <div class="aicard" id="srvCard" style="margin-bottom:12px">
+    <div class="aihead"><b>Máy chủ riêng (MinerU + OCRmyPDF) – chính xác hơn Tesseract</b></div>
+    <div class="muted" style="font-size:.85em;margin:4px 0 8px">Tuỳ chọn. Khi điền, file được gửi lên máy chủ của bạn (xem thư mục <code>server/</code>) để dựng Word giữ bố cục và PDF tìm kiếm được. Để trống thì mọi thứ vẫn chạy trong trình duyệt.</div>
+    <div class="grid">
+      <div><label class="f" for="srvUrl">Địa chỉ máy chủ</label><input id="srvUrl" type="url" autocomplete="off" placeholder="https://may-chu-cua-ban.example.com"></div>
+      <div><label class="f" for="srvToken">Token</label><input id="srvToken" type="password" autocomplete="off" placeholder="DOC_TOKEN"></div>
+    </div>
+  </div>
   <div class="aicard" id="aiCard">
     <div class="aihead"><b><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg> AI – chính xác hơn, đọc được chữ viết tay, tóm tắt trực quan</b><span class="badge" id="aiState">Đang tắt</span></div>
     <div class="grid" style="margin-top:12px">
@@ -577,7 +585,7 @@ details.more[open]>summary:after{content:"▴"}
 <script src="vi-syllables.js?v=b18f7910"></script>
 <script src="scanner.js?v=884d924a"></script>
 <script src="i18n.js?v=e35d3116"></script>
-<script src="app.js?v=e641b0e7"></script>
+<script src="app.js?v=f454f9a6"></script>
 <script src="scan-ui.js?v=1c11280d"></script>
 </body>
 </html>

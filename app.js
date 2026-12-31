@@ -1345,6 +1345,21 @@ async function pdfRunningHeads(pdf) {
   return out;
 }
 
+/* ===== Máy chủ riêng: MinerU (Word giữ bố cục) và OCRmyPDF (PDF tìm kiếm được). Chỉ gọi khi người dùng điền địa chỉ + token ===== */
+const srv = { url: () => store.get('dc_srv_url').replace(/\/+$/, ''), token: () => store.get('dc_srv_token') };
+async function serverCall(it, path, fields, ext, label) {
+  const url = srv.url(); if (!url) { flash(it, 'Chưa điền địa chỉ máy chủ (Tuỳ chọn & AI)'); return; }
+  const f = it.file; if (!f || !(/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type))) { flash(it, 'Máy chủ chỉ nhận PDF hoặc ảnh'); return; }
+  const fd = new FormData(); fd.append('file', f, f.name); Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
+  const m = it.ui.msg, old = [m.textContent, m.className]; m.className = 'msg'; m.textContent = label + '… (có thể mất vài phút)';
+  try {
+    const r = await fetch(url + path, { method: 'POST', headers: { Authorization: 'Bearer ' + srv.token() }, body: fd });
+    if (!r.ok) { let t = ''; try { t = (await r.json()).detail; } catch { } throw new Error(t || 'HTTP ' + r.status); }
+    const blob = await r.blob(), a = el('a', { href: URL.createObjectURL(blob), download: f.name.replace(/\.[^.]+$/, '') + ext }); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    m.textContent = 'Đã tải ' + a.download;
+  } catch (e) { m.className = 'msg err'; m.textContent = 'Máy chủ lỗi: ' + (e.message || e) + ' (kiểm tra địa chỉ, token và HTTPS/CORS)'; return; }
+  setTimeout(() => { m.textContent = old[0]; m.className = old[1]; }, 5000);
+}
 async function convertPdf(file, ctx) {
   const { opts, progress } = ctx;
   const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
@@ -2154,6 +2169,8 @@ function renderItem(it) {
     dlRev: el('button', { onclick: () => reviewIt(it) }, ...ib('search', 'AI soát chỗ có thể lỗi')),
     dlFix: el('button', { onclick: () => polish(it) }, ...ib('wand', 'AI sửa lỗi OCR')),
     dlImg: el('button', { title: 'Lưu ảnh gốc vào thư viện ảnh (điện thoại) hoặc tải về (máy tính)', onclick: () => saveToPhotos(it.srcFiles) }, ...ib('save', 'Lưu ảnh gốc')),
+    dlSrvWord: el('button', { title: 'Gửi lên máy chủ riêng của bạn: MinerU dựng lại bảng, công thức, bố cục rồi xuất Word', onclick: () => serverCall(it, '/convert', { format: 'docx' }, '.docx', 'MinerU đang dựng Word') }, ...ib('file', 'Word chất lượng cao (máy chủ)')),
+    dlSrvPdf: el('button', { title: 'Gửi lên máy chủ riêng của bạn: OCRmyPDF thêm lớp chữ ẩn vào PDF/ảnh scan', onclick: () => serverCall(it, '/scan-pdf', { deskew: '1' }, '-scan.pdf', 'OCRmyPDF đang tạo PDF tìm kiếm được') }, ...ib('file', 'PDF tìm kiếm được (máy chủ)')),
     dlScan: el('button', { title: 'Mở trình quét: nắn thẳng trang, lọc màu, xuất file PDF scan (có thể kèm lớp chữ để tìm kiếm)', onclick: () => window.scnAddShots && window.scnAddShots(it.srcFiles) }, ...ib('file', 'Lưu bản scan PDF')),
     review: el('div', { class: 'hidden' }),
     sum: el('div', { class: 'hidden' }),
@@ -2173,7 +2190,7 @@ function renderItem(it) {
   const redo = el('button', { onclick: () => { it.status = 'wait'; it.error = ''; sync(it); runQueue(); } }, ...ib('refresh', 'Đọc lại (OCR lại)'));
   const more = el('details', { class: 'more' }, el('summary', {}, 'Khác: Markdown, AI, định dạng khác…'),
     el('div', { class: 'more-grid' },
-      el('h4', {}, 'Word & định dạng khác'), it.ui.dlRaw, it.ui.dl30, el('div', { class: 'more-fmt' }, fmtSel, dlOther),
+      el('h4', {}, 'Word & định dạng khác'), ...(srv.url() ? [it.ui.dlSrvWord, it.ui.dlSrvPdf] : []), it.ui.dlRaw, it.ui.dl30, el('div', { class: 'more-fmt' }, fmtSel, dlOther),
       el('h4', {}, 'Markdown'), it.ui.dlMdRaw, it.ui.dlMdFmt, copyMd, tabAdv,
       el('h4', {}, 'AI (cần API key)'), it.ui.dlFix, it.ui.dlRev, it.ui.dlSum,
       el('h4', {}, 'Quản lý'), ...(it.srcFiles ? [it.ui.dlImg] : []), redo));
@@ -2348,6 +2365,7 @@ async function polish(it) {
   else { it.ui.msg.className = 'msg'; it.ui.msg.textContent = n.applied ? `AI đã sửa ${n.applied} chỗ – xem danh sách bên dưới, có thể hoàn tác.` : 'AI không thấy chỗ nào cần sửa.'; }
 }
 const store = { get: k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } };
+['srvUrl', 'srvToken'].forEach(id => { const e = $('#' + id), k = id === 'srvUrl' ? 'dc_srv_url' : 'dc_srv_token'; if (e) { e.value = store.get(k); e.addEventListener('change', () => store.set(k, e.value.trim())); } });
 function aiOpts() { const e = $('#engine').value; return { engine: e, aiKey: $('#aiKey').value.trim(), aiModel: $('#aiModel').value.trim() }; }
 function applyEngineState() {
   const e = $('#engine').value, ai = e !== 'tess', st = $('#aiState'), name = { gemini: 'Gemini', claude: 'Claude' }[e];
