@@ -3,9 +3,10 @@
 Chạy:  uvicorn app:app --host 0.0.0.0 --port 8080
 Biến môi trường:
   DOC_TOKEN       token bắt buộc (header Authorization: Bearer ...)
-  MINERU_URL      địa chỉ mineru-api (mặc định http://mineru-api:8000)
+  MINERU_URL      địa chỉ dịch vụ file-parse của MinerU (có /v1/file_parse; mặc định http://file-parse:8003)
   ALLOW_ORIGIN    nguồn được gọi (mặc định https://l2practice.github.io)
   OCR_LANGS       ngôn ngữ OCRmyPDF (mặc định vie+eng)
+  OCR_JOBS        số tiến trình OCRmyPDF song song (mặc định 2)
 """
 import hmac, os, shutil, subprocess, tempfile, uuid
 from pathlib import Path
@@ -17,8 +18,9 @@ from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
 TOKEN = os.environ.get("DOC_TOKEN", "")
-MINERU = os.environ.get("MINERU_URL", "http://mineru-api:8000").rstrip("/")
+MINERU = os.environ.get("MINERU_URL", "http://file-parse:8003").rstrip("/")
 LANGS = os.environ.get("OCR_LANGS", "vie+eng")
+JOBS = os.environ.get("OCR_JOBS", "2")   # OCRmyPDF dùng hết CPU nếu không giới hạn
 MAX_MB = int(os.environ.get("MAX_MB", "60"))
 MIME = {"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "html": "text/html", "zip": "application/zip"}
 
@@ -88,9 +90,11 @@ async def scan_pdf(file: UploadFile = File(...), deskew: bool = Form(True), auth
     try:
         src = await save(file, d)
         out = d / "out.pdf"
-        cmd = ["ocrmypdf", "-l", LANGS, "--skip-text", "--optimize", "1", "--output-type", "pdf"] + (["--deskew"] if deskew else []) + [str(src), str(out)]
+        is_img = src.suffix != ".pdf"
+        cmd = ["ocrmypdf", "-l", LANGS, "--skip-text", "--rotate-pages", "--optimize", "1", "--output-type", "pdf", "--jobs", JOBS]
+        cmd += (["--deskew"] if deskew else []) + (["--image-dpi", "300"] if is_img else []) + [str(src), str(out)]   # ảnh chụp thường không có DPI → OCRmyPDF báo DpiError nếu thiếu
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-        if p.returncode not in (0, 6) or not out.exists():   # 6 = file đã có chữ
+        if p.returncode not in (0, 6) or not out.exists():   # 6 = đã có chữ (ExitCode.already_done_ocr)
             raise HTTPException(502, "OCRmyPDF: " + (p.stderr or p.stdout)[-300:])
         return reply(out, f"{Path(file.filename or 'tai-lieu').stem}-scan.pdf", "application/pdf", d)
     except Exception:

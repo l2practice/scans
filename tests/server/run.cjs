@@ -14,6 +14,14 @@ const send = (tok, fmt, size = 10) => { const fd = new FormData(); fd.append('fi
     assert.strictEqual((await send('secret', 'docx', 2 << 20)).status, 413, 'quá lớn → 413');
     const ok = await send('secret', 'docx'); assert.strictEqual(ok.status, 200); assert.strictEqual(await ok.text(), 'FAKEDOCX');
     assert.ok(/wordprocessingml/.test(ok.headers.get('content-type')), 'mime docx');
+    // OCRmyPDF thật (nếu có): ảnh chụp không DPI → vẫn ra PDF có lớp chữ
+    if (require('child_process').spawnSync('which', ['ocrmypdf']).status === 0) {
+      const fd = new FormData(); fd.append('file', new Blob([require('fs').readFileSync(path.join(__dirname, '..', 'real-photo', 'vocab-table.jpg'))]), 'v.jpg');
+      const r = await fetch('http://127.0.0.1:18080/scan-pdf', { method: 'POST', headers: { Authorization: 'Bearer secret' }, body: fd });
+      assert.strictEqual(r.status, 200, 'scan-pdf ảnh không DPI');
+      const f = path.join(require('os').tmpdir(), 'dc-scan-test.pdf'); require('fs').writeFileSync(f, Buffer.from(await r.arrayBuffer()));
+      const txt = execFileSync('pdftotext', [f, '-'], { encoding: 'utf8' }).toLowerCase(); assert.ok(/censor/.test(txt) && /exaggerate/.test(txt), 'lớp chữ có nội dung');
+    } else console.log('(bỏ qua scan-pdf thật: chưa cài ocrmypdf)');
     console.log('PASS server'); const u = require('child_process').spawnSync('node', [path.join(__dirname, 'ui.cjs')], { stdio: 'inherit', env: process.env }); if (u.status) throw new Error('UI máy chủ');
   } catch (e) { console.log('FAIL server', e.message); process.exitCode = 1; } finally { srv.kill(); mock.close(); }
 })();

@@ -53,13 +53,21 @@ Bảng từ vựng/danh mục dạng "1 | từ | nghĩa | …" (ô tô xám, kh�
 
 Tesseract trong trình duyệt có giới hạn (bảng phức tạp, công thức, chữ mờ). Thư mục `server/` là một cổng FastAPI bọc hai công cụ mã nguồn mở, chạy trên máy chủ của bạn:
 
-- `POST /convert` → [MinerU](https://github.com/opendatalab/mineru) (`/v1/file_parse`): PDF/ảnh → **Word** (`docx`), `html` hoặc `zip` (Markdown + ảnh), dựng lại bảng, công thức, bố cục.
+- `POST /convert` → [MinerU](https://github.com/opendatalab/mineru) (`/v1/file_parse` do `mineru-kit file-parse-server` cung cấp, bọc `mineru-api`): PDF/ảnh → **Word** (`docx`), `html` hoặc `zip` (Markdown + ảnh), dựng lại bảng, công thức, bố cục.
 - `POST /scan-pdf` → [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF) (`vie+eng`, `--deskew`): **PDF có lớp chữ ẩn**, giữ nguyên ảnh trang (cách paperless-ngx lưu bản scan).
 - Bảo vệ bằng `DOC_TOKEN` (header `Authorization: Bearer`), giới hạn `MAX_MB`, CORS chỉ cho `ALLOW_ORIGIN`.
 
-Chạy: `cd server && echo DOC_TOKEN=... > .env && docker compose up -d` (MinerU cần GPU NVIDIA; image MinerU tự dựng theo `docker/` của repo gốc). Đặt cổng 8080 sau HTTPS (trang web chạy trên https nên trình duyệt chặn http). Trên web: *Tuỳ chọn & AI → Máy chủ riêng*, điền địa chỉ + token; trong mục "Khác" của kết quả sẽ có "Word chất lượng cao (máy chủ)" và "PDF tìm kiếm được (máy chủ)". Để trống thì mọi thứ vẫn chạy hoàn toàn trong trình duyệt.
+Chạy: `cd server && echo DOC_TOKEN=... > .env && docker compose up -d` (MinerU chạy được trên CPU, có GPU thì nhanh hơn; image MinerU tự dựng theo `docker/` của repo gốc). Đặt cổng 8080 sau HTTPS (trang web chạy trên https nên trình duyệt chặn http). Trên web: *Tuỳ chọn & AI → Máy chủ riêng*, điền địa chỉ + token; trong mục "Khác" của kết quả sẽ có "Word chất lượng cao (máy chủ)" và "PDF tìm kiếm được (máy chủ)". Để trống thì mọi thứ vẫn chạy hoàn toàn trong trình duyệt.
 
-Đã kiểm thử: xác thực/giới hạn/định dạng của cổng với MinerU giả lập (`tests/server`). **Chưa chạy với MinerU/OCRmyPDF thật** (cần GPU và tải mô hình).
+Đã kiểm thử với công cụ thật (CPU, ảnh bảng từ vựng `tests/real-photo`):
+
+| | Từ khoá | Cấu trúc | Ghi chú |
+|---|---|---|---|
+| App trong trình duyệt (Tesseract) | 41/41 | Word 1 bảng 16 hàng | phiên âm IPA thường sai |
+| MinerU `basic` (CPU, ~15 giây) | 41/41 | Word 1 bảng 16 hàng | IPA đúng hơn; cần tải mô hình lần đầu |
+| OCRmyPDF `vie+eng` (PDF tìm kiếm được) | 41/41 | PDF giữ ảnh gốc + lớp chữ | ảnh chụp không có DPI phải thêm `--image-dpi` (cổng đã xử lý) |
+
+Hai điểm rút ra khi chạy thật: `mineru-api` chỉ có Tasks API, `/v1/file_parse` thuộc dịch vụ `file-parse-server` riêng; OCRmyPDF báo `DpiError` với ảnh chụp thiếu DPI nếu không có `--image-dpi`. Lần đầu MinerU tải mô hình từ huggingface (máy chủ cần ra được `huggingface.co` và `cas-server.xethub.hf.co`).
 
 ## Từ điển từ ghép tiếng Việt (`vi-words.js`)
 

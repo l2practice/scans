@@ -1,20 +1,31 @@
-# docker compose up -d   (cần GPU NVIDIA cho MinerU; có thể bỏ phần deploy để chạy CPU, chậm hơn)
+# docker compose up -d
 # Đặt DOC_TOKEN trong file .env cạnh file này. Đặt cổng 8080 sau HTTPS (Caddy/Cloudflare Tunnel) vì trang web chạy trên https.
+# MinerU chạy được cả trên CPU (đã thử: ảnh bảng 1 trang ~15 giây, tầng "basic"); có GPU NVIDIA thì bỏ comment phần deploy.
+# Image MinerU: dựng từ docker/global/Dockerfile của https://github.com/opendatalab/mineru (hoặc `pip install "mineru[torch]"` trong image Python).
 services:
   gateway:
     build: .
     ports: ["8080:8080"]
     environment:
       DOC_TOKEN: ${DOC_TOKEN:?đặt DOC_TOKEN trong .env}
-      MINERU_URL: http://mineru-api:8000
+      MINERU_URL: http://file-parse:8003      # /v1/file_parse nằm ở dịch vụ bọc file-parse, KHÔNG phải mineru-api
       ALLOW_ORIGIN: https://l2practice.github.io
+    depends_on: [file-parse]
+  file-parse:
+    image: mineru:latest
+    entrypoint: mineru-kit
+    command: file-parse-server --api-url http://mineru-api:8000 --host 0.0.0.0 --port 8003
     depends_on: [mineru-api]
   mineru-api:
-    # Dựng image theo docker/global/Dockerfile của MinerU: https://github.com/opendatalab/mineru/tree/master/docker
     image: mineru:latest
     entrypoint: mineru-api
-    command: --host 0.0.0.0 --port 8000
-    deploy:
-      resources:
-        reservations:
-          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+    command: --host 0.0.0.0 --port 8000 --tier basic
+    environment:
+      MINERU_MODEL_SOURCE: huggingface
+    volumes: ["mineru-models:/root/.cache"]
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+volumes:
+  mineru-models:
