@@ -42,6 +42,7 @@ Nút **Quét ảnh → PDF** (hoặc "Chụp bằng camera" trong cửa sổ đ�
 - **Bộ lọc**: Màu nền trắng (bỏ bóng đổ), Xám, Đen trắng, Giữ nguyên. Sắp xếp / xoay / xoá trang.
 - **PDF** tự dựng (không cần thư viện): ảnh JPEG mỗi trang, khổ A4 hoặc theo tỉ lệ ảnh, 3 mức dung lượng. Tuỳ chọn **lớp chữ vô hình** (OCR Tesseract vie+eng, sửa dấu bằng bộ âm tiết tiếng Việt) để tìm kiếm / chọn chữ trong PDF — cách "sandwich PDF" của paperless-ngx, phông nhúng là phông "không glyph" tự dựng bằng byte.
 - **OCR → Word / Markdown**: chuyển các trang đã nắn thẳng sang luồng OCR giữ định dạng.
+- **Tự nắn thẳng ảnh chụp trước khi OCR** (mục "Tự nắn thẳng ảnh chụp trang giấy", mặc định bật): ảnh chụp tờ giấy đặt trên bàn được tìm 4 góc, cắt nền và nắn phối cảnh trước khi Tesseract đọc (ảnh thử: độ tin cậy 64% → 92%); chỉ làm khi dò chắc chắn và trang chiếm 15–93% khung, ảnh scan đã vừa khung giữ nguyên. Test: `tests/straighten`.
 - Test: `tests/scanner` (dò góc, nắn, lọc, PDF), `tests/scan-ui` (giao diện đầu-cuối).
 
 ## Khi sửa file .js
