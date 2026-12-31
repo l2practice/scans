@@ -45,6 +45,10 @@ Nút **Quét ảnh → PDF** (hoặc "Chụp bằng camera" trong cửa sổ đ�
 - **Tự nắn thẳng ảnh chụp trước khi OCR** (mục "Tự nắn thẳng ảnh chụp trang giấy", mặc định bật): ảnh chụp tờ giấy đặt trên bàn được tìm 4 góc, cắt nền và nắn phối cảnh trước khi Tesseract đọc (ảnh thử: độ tin cậy 64% → 92%); chỉ làm khi dò chắc chắn và trang chiếm 15–93% khung, ảnh scan đã vừa khung giữ nguyên. Test: `tests/straighten`.
 - Test: `tests/scanner` (dò góc, nắn, lọc, PDF), `tests/scan-ui` (giao diện đầu-cuối).
 
+## Bảng không đường kẻ có cột số thứ tự
+
+Bảng từ vựng/danh mục dạng "1 | từ | nghĩa | …" (ô tô xám, không có đường kẻ) trước đây bị chẻ thành nhiều bảng nhỏ. Giờ `numberedGrid` (app.js) dựng lại: cột số bên trái là mốc hàng (số bị Tesseract bỏ sót được chèn mốc ảo vào khoảng trống đều nhau), cột chia ở các khoảng trống chữ, mỗi ô gom chữ theo dòng. Ô đọc kém (độ tin cậy < 82) được cắt riêng, phóng to và đọc lại bằng `ocrCells`. Tiêu đề chữ to bị lượt đọc cả trang bỏ sót (bị coi là "hình") được đọc lại như một dòng chữ. Kết quả là một bảng HTML có hàng tiêu đề, xuất Word thành đúng một bảng. Test: `tests/real-photo` (ảnh chụp thật, 41/41 từ khoá, 16 hàng).
+
 ## Từ điển từ ghép tiếng Việt (`vi-words.js`)
 
 - `vi-words.js` (~500 KB, nạp `async`, không chặn trang) là 60.529 từ ghép 2–4 âm tiết rút từ [undertheseanlp/dictionary](https://github.com/undertheseanlp/dictionary) (79.226 mục; dữ liệu gốc Hồ Ngọc Đức, tudientv, Wiktionary). Sinh lại bằng `node tools/build-vi-words.mjs <words.txt>`; chỉ giữ từ chữ thường mà MỌI âm tiết đều hợp lệ theo `vi-data.js`.
