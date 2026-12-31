@@ -1343,14 +1343,24 @@ async function convertImage(file, ctx) {
   const cv = el('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
   const g = cv.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bmp, 0, 0, cv.width, cv.height);
+  let src = bmp, straight = false; // ảnh chụp tờ giấy đặt trên nền: tìm 4 góc, nắn thẳng rồi mới OCR (chỉ khi chắc chắn; trang đã vừa khung thì giữ nguyên)
+  if (opts.straighten && window.SCN) {
+    progress(0.04, 'Đang nắn thẳng trang…');
+    const det = SCN.detectQuad(cv), q = det.quad, area = Math.abs(q.reduce((s, p, i) => s + (p.x * q[(i + 1) % 4].y - q[(i + 1) % 4].x * p.y), 0)) / 2;
+    if (det.found && det.conf >= 0.6 && area >= 0.15 && area <= 0.93) {
+      const w = SCN.warp(cv, q, 3600), gw = w.getContext('2d', { willReadFrequently: true }), n = Math.max(w.width, w.height) < 1800 ? Math.min(2, 1800 / Math.max(w.width, w.height)) : 1;
+      cv.width = Math.round(w.width * n); cv.height = Math.round(w.height * n); const g2 = cv.getContext('2d', { willReadFrequently: true }); g2.fillStyle = '#fff'; g2.fillRect(0, 0, cv.width, cv.height); g2.imageSmoothingQuality = 'high'; g2.drawImage(w, 0, 0, cv.width, cv.height);
+      src = el('canvas'); src.width = w.width; src.height = w.height; src.getContext('2d').drawImage(w, 0, 0); w.width = w.height = 0; straight = true;
+    }
+  }
   let pic = null;
   {
-    const k2 = Math.min(1, 1600 / m), c3 = el('canvas'); c3.width = Math.round(bmp.width * k2); c3.height = Math.round(bmp.height * k2);
-    c3.getContext('2d').drawImage(bmp, 0, 0, c3.width, c3.height);
+    const k2 = Math.min(1, 1600 / Math.max(src.width, src.height)), c3 = el('canvas'); c3.width = Math.round(src.width * k2); c3.height = Math.round(src.height * k2);
+    c3.getContext('2d').drawImage(src, 0, 0, c3.width, c3.height);
     const blob = await new Promise(r => c3.toBlob(r, 'image/jpeg', 0.85));
     pic = { data: new Uint8Array(await blob.arrayBuffer()), w: c3.width, h: c3.height };
   }
-  const bmp2 = bmp; // giữ ảnh gốc để có thể phóng lớn hơn khi chữ nhỏ
+  const bmp2 = src; // giữ ảnh gốc (đã nắn nếu có) để có thể phóng lớn hơn khi chữ nhỏ
   ocr.onProgress = f => progress(0.1 + 0.9 * f, `OCR ${Math.round(f * 100)}%`);
   if (useAiOcr(opts)) progress(0.2, 'AI đang đọc…');
   let r = await ocrCanvas(cv, opts);
@@ -1364,11 +1374,11 @@ async function convertImage(file, ctx) {
       if (r2.conf != null && r2.conf >= r.conf) r = { ...r2, upscaled: Math.round(k2 * 10) / 10 };
     }
   }
-  ocr.onProgress = null; cv.width = cv.height = 0; bmp2.close && bmp2.close();
+  ocr.onProgress = null; cv.width = cv.height = 0; bmp2.close && bmp2.close(); if (src !== bmp) bmp.close && bmp.close();
   const ai = r.conf == null;
   return {
     md: SCANCLEAN.strip(r.md),
-    info: ai ? `Ảnh · OCR bằng AI (${opts.engine === 'gemini' ? 'Gemini' : 'Claude'})` : `Ảnh OCR · độ tin cậy ~${Math.round(r.conf)}%` + (r.tables ? ` · ${r.tables} bảng` : '') + (r.upscaled ? ` · chữ nhỏ, phóng x${r.upscaled}` : ''),
+    info: ai ? `Ảnh · OCR bằng AI (${opts.engine === 'gemini' ? 'Gemini' : 'Claude'})` : `Ảnh OCR · độ tin cậy ~${Math.round(r.conf)}%` + (straight ? ' · đã nắn thẳng trang' : '') + (r.tables ? ` · ${r.tables} bảng` : '') + (r.upscaled ? ` · chữ nhỏ, phóng x${r.upscaled}` : ''),
     warn: !r.md.trim() ? 'Không nhận dạng được chữ.' : (!ai && opts.kind === 'free' ? 'Ghi chú/sơ đồ viết tay: Tesseract không đọc được chữ viết tay – hãy chọn công cụ AI trong Tuỳ chọn.' : (!ai && r.conf < 70 ? 'OCR kém tin cậy – hãy soát lại kỹ (hoặc dùng chế độ AI).' : '')),
     pics: pic ? [pic] : null, isOcr: true,
   };
@@ -1907,7 +1917,7 @@ function toPlainMd(md) { // Markdown thuần: bỏ thẻ HTML bố cục, bảng
 const items = []; let running = false, uid = 0;
 const getOpts = () => ({
   ocrMode: $('#ocrMode').value, lang: $('#lang').value, pre: $('#pre').checked, keepBr: $('#keepBr').checked,
-  tables: $('#tables').checked, keepImg: $('#keepImg').checked, dropHeads: $('#dropHeads').checked, aiMode: $('#aiMode').value, clean: $('#clean').checked, kind: $('#docKind').value, embed: $('#embed').checked, engine: $('#engine').value, layout: $('#layout').checked, aiKey: $('#aiKey').value.trim(), aiModel: $('#aiModel').value.trim(),
+  tables: $('#tables').checked, keepImg: $('#keepImg').checked, dropHeads: $('#dropHeads').checked, aiMode: $('#aiMode').value, clean: $('#clean').checked, straighten: $('#straighten').checked, kind: $('#docKind').value, embed: $('#embed').checked, engine: $('#engine').value, layout: $('#layout').checked, aiKey: $('#aiKey').value.trim(), aiModel: $('#aiModel').value.trim(),
 });
 const curFmt = () => $('#fmt').value;
 
