@@ -112,11 +112,16 @@
 
   /* ---------- xuất ---------- */
   async function fullCanvas(p) { const c = await decode(p.file, 4600); const r = SCN.rotate(c, p.rot); if (r !== c) c.width = 0; return r; }
-  async function words(c, lang) { // chữ + khung từ trên ảnh đã nắn; sửa dấu bằng bộ âm tiết nếu OCR tiếng Việt
+  async function words(c, lang) { // chữ + khung từ trên ảnh đã nắn; sửa dấu bằng bộ âm tiết nếu OCR tiếng Việt; tài liệu tiếng Anh thì đọc bằng mô hình eng
     const k = Math.min(1, 2600 / Math.max(c.width, c.height)); let img = c; if (k < 1) { img = mk(c.width * k, c.height * k); img.getContext('2d').drawImage(c, 0, 0, img.width, img.height); }
-    const worker = await getWorker(lang), saved = ocr.onProgress; ocr.onProgress = null; let data;
-    try { await worker.setParameters({ tessedit_pageseg_mode: '6' }); ({ data } = await worker.recognize(img)); } finally { ocr.onProgress = saved; if (img !== c) img.width = 0; }
-    const lines = (data.blocks || []).flatMap(b => b.paragraphs || []).flatMap(p => p.lines || []), out = [], viet = /vie/.test(lang) && typeof viReady === 'function' && viReady();
+    const saved = ocr.onProgress; ocr.onProgress = null;
+    const run = async lg => { const worker = await getWorker(lg); await worker.setParameters({ tessedit_pageseg_mode: '6' }); const { data } = await worker.recognize(img); return (data.blocks || []).flatMap(b => b.paragraphs || []).flatMap(p => p.lines || []); };
+    let lines, viet = /vie/.test(lang);
+    try {
+      lines = await run(lang);
+      if (viet && /eng/.test(lang) && typeof looksEnglish === 'function' && looksEnglish(lines.map(l => l.text || '').join(' '))) { lines = await run('eng'); viet = false; }
+    } finally { ocr.onProgress = saved; if (img !== c) img.width = 0; }
+    const out = []; viet = viet && typeof viReady === 'function' && viReady();
     if (viet && typeof viWordsReady === 'function') viWordsReady();
     for (const l of lines) {
       const ws = (l.words || []).filter(w => (w.text || '').trim() && w.bbox && !((w.confidence != null && w.confidence < 20) && !/[\p{L}\p{N}]{3}/u.test(w.text))).sort((a, b) => a.bbox.x0 - b.bbox.x0), toks = ws.map(w => w.text.trim());
